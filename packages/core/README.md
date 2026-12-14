@@ -36,6 +36,7 @@ Use the core packages to build or extend an agent that records durable session h
 | [`agent/`](agent/README.md) | The `Agent` handle plugins program against, plus its live registry and events | `ctx.agents` |
 | [`agent-default-model/`](agent-default-model/README.md) | The deployment default model selection entry points apply to fresh agents | `ctx.agentDefaultModel` |
 | [`agent-loop/`](agent-loop/README.md) | The default agent driver: creates agents and runs the turn and step lifecycle | `ctx.agentLoop` |
+| [`agent-loop-cursor/`](agent-loop-cursor/README.md) | Cursor-first agent driver: runs the same turn and step lifecycle through `@cursor/sdk`, with a virtual `cursor-sdk` model catalog | `ctx.cursorAgentLoop` |
 
 `scope` supplies the shared scoping primitive. `session` holds the Session definitions that other packages import, and `session-store` is the plugin that a composition mounts to provide `ctx.sessions`. `agent` owns the public `Agent` contract, while `agent-loop` is its default implementation, so extension plugins depend on `agent` and the driver stays swappable. `agent-default-model` owns the deployment selection an entry point applies when a session has none of its own. Runnable compositions live under [`packages/bundle`](../bundle/README.md); this group owns only the swappable spine pieces.
 

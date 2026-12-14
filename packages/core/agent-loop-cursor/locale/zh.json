@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cursor agent loop",
+    "description": "通过官方 Cursor SDK 驱动 DSH 会话，而不是本地模型 provider。"
+  }
+}

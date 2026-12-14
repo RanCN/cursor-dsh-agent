@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cursor agent loop",
+    "description": "Выполняет сеансы DSH через официальный Cursor SDK вместо локального поставщика моделей."
+  }
+}

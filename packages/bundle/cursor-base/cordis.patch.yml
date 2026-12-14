@@ -1,0 +1,127 @@
+# Cursor-first base overlay, applied after @deepseek-ai/dsh-base and the mode
+# bundle. Every row below is addressed by an id that dsh-base (or the Web
+# bundle) already declares; a replacement row is inserted, never renamed in
+# place.
+#
+# Disable the default agent loop and every row that needs a DeepSeek API key,
+# a DeepSeek account, or a raw ctx.llm.stream() call.
+
+- id: agent-loop
+  disabled: true
+
+- id: cli-account
+  disabled: true
+
+- id: deepseek-account
+  disabled: true
+
+- id: deepseek-auth
+  disabled: true
+
+- id: deepseek-llm-api-extensions
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true
+
+- id: llm-retry
+  disabled: true
+
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+- id: session-log-deepseek
+  disabled: true
+
+- id: session-title-llm
+  disabled: true
+
+- id: compaction-basic
+  disabled: true
+
+- id: command-compact
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-deepseek-api
+  disabled: true
+
+# The agent-default-model config is replaced whole, not merged.
+- id: agent-default-model
+  config:
+    provider: cursor-sdk
+    model: composer-2.5
+
+- insert:
+    # The virtual provider route. Queries Cursor.models.list() when a key is
+    # available and falls back to the static models below otherwise.
+    - id: llm-cursor-catalog
+      name: '@deepseek-ai/dsh-agent-loop-cursor/model-catalog'
+      config:
+        provider: cursor-sdk
+        displayName: Cursor SDK
+        apiKeyEnv: CURSOR_API_KEY
+        dynamicDiscovery: true
+        discoveryCacheTtlMs: 300000
+        models:
+          - id: composer-2.5
+            name: Composer 2.5
+            description: Cursor first-party coding model
+            contextWindow: 200000
+            reasoningParamId: effort
+            defaultReasoningEffort: medium
+            reasoningEfforts:
+              - id: low
+                name: Low
+              - id: medium
+                name: Medium
+              - id: high
+                name: High
+          - id: claude-sonnet-5-5
+            name: Claude Sonnet 5.5 (Cursor)
+            description: Routed through the Cursor SDK
+            contextWindow: 200000
+            reasoningParamId: effort
+            defaultReasoningEffort: medium
+            reasoningEfforts:
+              - id: low
+                name: Low
+              - id: medium
+                name: Medium
+              - id: high
+                name: High
+          - id: gpt-5.6-sol
+            name: GPT-5.6 Sol (Cursor)
+            description: Routed through the Cursor SDK
+            contextWindow: 200000
+            reasoningParamId: effort
+            defaultReasoningEffort: medium
+            reasoningEfforts:
+              - id: low
+                name: Low
+              - id: medium
+                name: Medium
+              - id: high
+                name: High
+
+    - id: agent-loop-cursor
+      name: '@deepseek-ai/dsh-agent-loop-cursor'
+      config:
+        provider: cursor-sdk
+        apiKeyEnv: CURSOR_API_KEY
+        defaultModel: composer-2.5
+        runtime: local
+        autoReview: false
+        settingSources:
+          - project
+          - user
+        cloudRepos: []
+        cloudAutoCreatePR: false
+        stallTimeoutMs: 120000
+        modelSwitchPolicy: recreate
+        bootstrapHistoryMaxChars: 8000

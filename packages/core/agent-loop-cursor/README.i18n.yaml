@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/core/agent-loop-cursor/README.md
+/:
+  en: d797b64db6384dfd
+  zh: f835684e1e79bebf
+/deepseek-ai-dsh-agent-loop-cursor:
+  en: 3d2564c41e421d4d
+  zh: 0d1116f5690987a3
+/deepseek-ai-dsh-agent-loop-cursor/summary:
+  en: 82672f0e056b784c
+  zh: 89a7b54c9a1a7882
+/deepseek-ai-dsh-agent-loop-cursor/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-agent-loop-cursor/use-this-package:
+  en: e4334f93af62cd6d
+  zh: f8a41bad414f62d9
+/deepseek-ai-dsh-agent-loop-cursor/understand-the-implementation:
+  en: 5781bbecef872162
+  zh: 4ed77f055408ef6c
+/deepseek-ai-dsh-agent-loop-cursor/further-exploration:
+  en: af96aa31f131e658
+  zh: bb4d371d73984d55
+/deepseek-ai-dsh-agent-loop-cursor/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-agent-loop-cursor/model-experience/user-prompt-assembly:
+  en: b2ec204c0789623e
+  zh: 015386f4b3dbe8ae
+/deepseek-ai-dsh-agent-loop-cursor/model-experience/user-prompt-assembly/what-the-model-sees:
+  en: aeeea71284aa316f
+  zh: bddd31fcdb622a7c
+/deepseek-ai-dsh-agent-loop-cursor/model-experience/user-prompt-assembly/token-effect:
+  en: f632fa8b4dee1170
+  zh: 19491fdecf1060d1
+/deepseek-ai-dsh-agent-loop-cursor/model-experience/user-prompt-assembly/kv-cache-effect:
+  en: a2bee2b51283f9c1
+  zh: 71cb7e23596c4e9b
+/deepseek-ai-dsh-agent-loop-cursor/model-experience/bootstrap-history-prefix:
+  en: 1fe1213e2ce400bf
+  zh: 46cea498670e07f2
+/deepseek-ai-dsh-agent-loop-cursor/model-experience/bootstrap-history-prefix/what-the-model-sees:
+  en: 1969a49b4af254d8
+  zh: d628c7485c1a8f4d
+/deepseek-ai-dsh-agent-loop-cursor/model-experience/bootstrap-history-prefix/token-effect:
+  en: ef9c9c558d4d4cf6
+  zh: 094d01af0ecd8893
+/deepseek-ai-dsh-agent-loop-cursor/model-experience/bootstrap-history-prefix/kv-cache-effect:
+  en: 1ea417d0c71e98d7
+  zh: 5de8a134f8d85b5e
+/deepseek-ai-dsh-agent-loop-cursor/known-limitations-and-deferred-work:
+  en: edf8730c276538ab
+  zh: 1feae9f51846db22
+/deepseek-ai-dsh-agent-loop-cursor/known-limitations-and-deferred-work/dev-note:
+  en: f846f238a384081d
+  zh: a3ab62209c8c6c09

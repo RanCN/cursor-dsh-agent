@@ -1,0 +1,11 @@
+# Agent preset cursor: Cursor owns the system prompt, tools, approvals, and
+# context management for its runs, so this preset mounts no DSH tool, persona,
+# or compaction row. The declaration exists so the Web preset registry has a
+# selectable default.
+- insert:
+    - id: preset-cursor
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cursor
+        order: 0
+        plugins: []

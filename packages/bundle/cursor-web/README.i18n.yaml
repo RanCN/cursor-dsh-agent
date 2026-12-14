@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/bundle/cursor-web/README.md
+/:
+  en: 93a1c57c7ef8cbe2
+  zh: f3857006120d24ac
+/deepseek-ai-dsh-cursor-web:
+  en: 30080c5496b635dc
+  zh: 27e7899df220173f
+/deepseek-ai-dsh-cursor-web/summary:
+  en: bf808d5054a834cd
+  zh: 6e7ec8746cf20545
+/deepseek-ai-dsh-cursor-web/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-cursor-web/use-this-package:
+  en: c4eb78367e823286
+  zh: 2bb59a7937585c18
+/deepseek-ai-dsh-cursor-web/understand-the-implementation:
+  en: 32ecb3f7d0d121a4
+  zh: db575173c5bd0b12
+/deepseek-ai-dsh-cursor-web/further-exploration:
+  en: 9723e8ad3db0fb1d
+  zh: 9b34dcdf94e38f2a
+/deepseek-ai-dsh-cursor-web/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-cursor-web/model-experience/cursor-preset:
+  en: 7008ae89336caf7e
+  zh: 7008ae89336caf7e
+/deepseek-ai-dsh-cursor-web/model-experience/cursor-preset/what-the-model-sees:
+  en: e8d804fc714481fd
+  zh: 313be07db3391411
+/deepseek-ai-dsh-cursor-web/model-experience/cursor-preset/token-effect:
+  en: 8c67eb565e43ad14
+  zh: d5da53a28287802d
+/deepseek-ai-dsh-cursor-web/model-experience/cursor-preset/kv-cache-effect:
+  en: 29cb27fd8baf9e47
+  zh: dda82315339c582d
+/deepseek-ai-dsh-cursor-web/known-limitations-and-deferred-work:
+  en: fb5ffdf290b04b60
+  zh: 8a175259d3759d3a
+/deepseek-ai-dsh-cursor-web/known-limitations-and-deferred-work/dev-note:
+  en: 0e2a250a978f9c36
+  zh: 1e131ccacfb67d55

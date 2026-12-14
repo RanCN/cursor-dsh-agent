@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cursor agent loop",
+    "description": "ローカルのモデルプロバイダーの代わりに公式 Cursor SDK で DSH セッションを実行します。"
+  }
+}

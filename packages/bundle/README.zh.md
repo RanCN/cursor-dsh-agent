@@ -29,6 +29,8 @@ kind: "package-group"
 | [`sdk-app`](sdk-app/README.zh.md) | 基于 base 的 SDK JSON-RPC stdio 应用 | 挂载 SDK 服务器 |
 | [`sdk-preset`](sdk-preset/README.zh.md) | 在 SDK 应用之上挂载 Web 应用的 agent preset | —（仅 patch） |
 | [`sdk-minimal`](sdk-minimal/README.zh.md) | 不使用 base 或 Web 的独立极简 SDK 应用 | —（完整 patch 树） |
+| [`cursor-base`](cursor-base/README.zh.md) | Cursor 优先覆盖层：用 Cursor SDK 驱动器替代默认驱动器并移除 DeepSeek provider 行 | `cursorAgentLoop` |
+| [`cursor-web`](cursor-web/README.zh.md) | Cursor 的 Web 覆盖层：隐藏 DeepSeek 账号与导入行，安装 `cursor` preset | —（仅 patch） |
 
 内置组合包从 dsh 安装目录解析；树外（out-of-tree）组合包通过 `dsh plugin --profile <name> add <package>` 安装进 profile。
 

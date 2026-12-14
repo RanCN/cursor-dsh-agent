@@ -1,0 +1,626 @@
+/**
+ * `@cursor/sdk` boundary: credential resolution, the narrow backend contract
+ * the loop drives, and the official adapter that translates SDK messages.
+ *
+ * @module @deepseek-ai/dsh-agent-loop-cursor/cursor-client
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import { credentialRef, normalizeApiKey, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
+import { HarnessError, LlmError } from '@deepseek-ai/dsh-llm'
+import type { McpSkillsMode, SettingSource } from '@cursor/sdk'
+import {
+  Agent,
+  AgentNotFoundError,
+  AuthenticationError,
+  ConfigurationError,
+  Cursor,
+  RateLimitError,
+  UnknownAgentError,
+} from '@cursor/sdk'
+import type {
+  AgentOptions as SdkAgentOptions,
+  McpServerConfig,
+  ModelSelection as SdkModelSelection,
+  Run,
+  SDKAgent,
+  SDKImage,
+  SDKMessage,
+  SDKModel,
+  SDKUserMessage,
+  SendOptions,
+  TokenUsage as SdkTokenUsage,
+} from '@cursor/sdk'
+import type { CursorCloudRepoConfig } from './config.ts'
+
+/** Disjoint token counts reported by one Cursor run. */
+export interface CursorTokenUsage {
+  /** Uncached input tokens. */
+  inputTokens: number
+  /** Output tokens, including reasoning. */
+  outputTokens: number
+  /** Input tokens served from the provider cache. */
+  cacheReadTokens?: number
+  /** Input tokens written to the provider cache. */
+  cacheWriteTokens?: number
+  /** Complete billed token count, when Cursor reports one. */
+  totalTokens?: number
+  /** Reasoning tokens, a subset of output. */
+  reasoningTokens?: number
+}
+
+/** Stable raw events the loop consumes, independent of the SDK's own union. */
+export type CursorRawEvent =
+  | { readonly type: 'init'; readonly agentId: string }
+  | { readonly type: 'thinking'; readonly text: string }
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'tool-start'; readonly callId: string; readonly name: string; readonly args: unknown }
+  | { readonly type: 'tool-end'; readonly callId: string; readonly name: string; readonly result: unknown; readonly isError: boolean }
+  | { readonly type: 'usage'; readonly usage: CursorTokenUsage }
+  | { readonly type: 'status'; readonly status: string; readonly message?: string }
+  | { readonly type: 'ignored'; readonly sdkType: string }
+
+/** One key-value parameter passed inside `@cursor/sdk`'s `ModelSelection.params`. */
+export interface CursorModelParam {
+  /** Parameter identifier from the Cursor model catalog (e.g. `effort`, `reasoning`). */
+  readonly id: string
+  /** Selected parameter value (e.g. `low`, `medium`, `high`). */
+  readonly value: string
+}
+
+/** Resolved Cursor model selection carrying optional parameter values and max mode. */
+export interface CursorModelSelectionSpec {
+  /** Cursor model id. */
+  readonly id: string
+  /** Optional model parameters (such as thinking effort). */
+  readonly params?: readonly CursorModelParam[]
+  /** Whether the selected variant requires Cursor max mode. */
+  readonly maxMode?: boolean
+}
+
+/** Parameters for creating a Cursor agent. */
+export interface CursorCreateParams {
+  /** Resolved Cursor API key. */
+  readonly apiKey: string
+  /** Model id passed to Cursor. */
+  readonly modelId: string
+  /** Optional model parameters (e.g. reasoning effort) passed alongside `modelId`. */
+  readonly modelParams?: readonly CursorModelParam[]
+  /** Whether max mode is enabled for the selected model variant. */
+  readonly maxMode?: boolean
+  /** Local or cloud execution. */
+  readonly runtime: 'local' | 'cloud'
+  /** Local working directory. */
+  readonly cwd?: string
+  /** Whether Cursor's Auto-review gates local tool calls. */
+  readonly autoReview: boolean
+  /** Ambient settings layers for a local run. */
+  readonly settingSources: readonly ('project' | 'user')[]
+  /** Cloud repositories. */
+  readonly cloudRepos: readonly CursorCloudRepoConfig[]
+  /** Whether a cloud run opens a pull request. */
+  readonly cloudAutoCreatePR: boolean
+  /** Inline MCP servers for a local run. */
+  readonly mcpServers?: Record<string, unknown>
+}
+
+/** One inline image passed to `@cursor/sdk`'s `SDKUserMessage`. */
+export interface CursorPromptImage {
+  /** Base64-encoded image bytes. */
+  readonly data: string
+  /** Image MIME type, such as `image/png`. */
+  readonly mimeType: string
+}
+
+/** Prompt payload accepted by {@link CursorAgentHandle.send}. */
+export type CursorPromptInput =
+  | string
+  | {
+    /** Prompt text for this step. */
+    readonly text: string
+    /** Optional inline images attached to the user message. */
+    readonly images?: readonly CursorPromptImage[]
+  }
+
+/** Parameters for resuming an existing Cursor agent. */
+export interface CursorResumeParams {
+  /** Resolved Cursor API key. */
+  readonly apiKey: string
+  /** Persisted Cursor agent identity. */
+  readonly agentId: string
+  /** Local or cloud execution. */
+  readonly runtime: 'local' | 'cloud'
+  /** Model id the resumed agent keeps. */
+  readonly modelId: string
+  /** Optional model parameters (e.g. reasoning effort) passed alongside `modelId`. */
+  readonly modelParams?: readonly CursorModelParam[]
+  /** Whether max mode is enabled for the selected model variant. */
+  readonly maxMode?: boolean
+  /** Local working directory. */
+  readonly cwd?: string
+  /** Whether Cursor's Auto-review gates local tool calls. */
+  readonly autoReview: boolean
+  /** Ambient settings layers for a local run. */
+  readonly settingSources: readonly ('project' | 'user')[]
+  /** Inline MCP servers re-supplied for a resumed local run. */
+  readonly mcpServers?: Record<string, unknown>
+}
+
+/** One in-flight Cursor run. */
+export interface CursorRunHandle {
+  /** Cursor run identity when the SDK exposes one. */
+  readonly runId?: string
+  /** Ordered SDK events translated into stable raw events. */
+  stream(): AsyncIterable<CursorRawEvent>
+  /** Cancel the run at Cursor. */
+  cancel(): Promise<void>
+}
+
+/** One live Cursor agent. */
+export interface CursorAgentHandle {
+  /** Cursor agent identity used by the session binding. */
+  readonly agentId: string
+  /**
+   * Start one run.
+   * @param prompt - model-facing text or multimodal payload for this step.
+   * @param options - optional per-send model and parameter override.
+   * @returns the cancellable run handle.
+   */
+  send(
+    prompt: CursorPromptInput,
+    options?: {
+      readonly modelId?: string
+      readonly modelParams?: readonly CursorModelParam[]
+      readonly maxMode?: boolean
+    },
+  ): Promise<CursorRunHandle>
+  /** Release the SDK agent handle. */
+  close(): Promise<void>
+}
+
+/**
+ * Optional Context service key holding a replaceable {@link CursorSdkBackend}.
+ * A composition may provide it (tests, alternate transports); otherwise the
+ * loop constructs the official SDK adapter.
+ */
+export const CURSOR_SDK_BACKEND_KEY = 'cursorSdkBackend'
+
+/**
+ * Optional Context service key published by the `cursor-sdk` model catalog to
+ * map DSH `(modelId, reasoningEffort)` pairs into Cursor `ModelSelection` payloads.
+ */
+export const CURSOR_MODEL_PARAM_RESOLVER_KEY = 'cursorModelParamResolver'
+
+/** Resolves a DSH model id and optional reasoning effort into Cursor's `ModelSelection`. */
+export interface CursorModelParameterResolver {
+  /**
+   * Resolve model parameters and max mode for one Cursor model selection.
+   * @param modelId - Cursor model id.
+   * @param reasoningEffort - selected DSH reasoning effort, or undefined for default.
+   * @returns Cursor model selection spec with any parameter values and max mode flag.
+   */
+  resolveModelSelection(modelId: string, reasoningEffort: string | undefined): CursorModelSelectionSpec
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Replaceable Cursor execution backend; absent in the default composition. */
+    cursorSdkBackend: CursorSdkBackend
+    /** Optional resolver published by `llm-cursor-catalog` for model parameter mapping. */
+    cursorModelParamResolver: CursorModelParameterResolver
+  }
+}
+
+/** Replaceable lower-level Cursor execution behind the loop. */
+export interface CursorSdkBackend {
+  /**
+   * Create one Cursor agent.
+   * @param params - credentials, model, runtime, and local or cloud settings.
+   * @returns the live agent handle.
+   */
+  create(params: CursorCreateParams): Promise<CursorAgentHandle>
+  /**
+   * Resume one Cursor agent.
+   * @param params - credentials, agent identity, and local settings.
+   * @returns the live agent handle.
+   */
+  resume(params: CursorResumeParams): Promise<CursorAgentHandle>
+}
+
+/** Raised when Cursor no longer knows a persisted agent id. */
+export class CursorAgentMissingError extends HarnessError {
+  /**
+   * @param message - readable account naming the expired agent.
+   * @param options - optional cause.
+   */
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, 'AGENT_MISSING', options)
+    this.name = 'CursorAgentMissingError'
+  }
+}
+
+/**
+ * Resolve the Cursor API key for one operation.
+ * @param ctx - context providing the optional credentials service.
+ * @param apiKeyEnv - credential reference name.
+ * @returns the normalized API key.
+ * @throws LlmError with code `AUTH` when the key is unset or malformed.
+ */
+export async function resolveCursorApiKey(ctx: Context, apiKeyEnv: string): Promise<string> {
+  const raw = await resolveCredentialRef(ctx, credentialRef(apiKeyEnv))
+  if (raw === undefined) {
+    throw new LlmError(
+      `${apiKeyEnv} is not configured. Export ${apiKeyEnv} or save it in $DSH_HOME/.credentials.yaml.`,
+      'AUTH',
+    )
+  }
+  const checked = normalizeApiKey(raw)
+  if (!checked.ok) {
+    throw new LlmError(
+      checked.reason === 'empty'
+        ? `${apiKeyEnv} is empty. Set it to a Cursor API key.`
+        : `${apiKeyEnv} contains characters a Cursor API key cannot contain.`,
+      'AUTH',
+    )
+  }
+  return checked.value
+}
+
+/** Normalize any failure at the Cursor boundary into a typed harness error. */
+function normalizeCursorError(error: unknown, operation: string): Error {
+  if (error instanceof LlmError || error instanceof CursorAgentMissingError) return error
+  if (error instanceof AgentNotFoundError || error instanceof UnknownAgentError) {
+    return new CursorAgentMissingError(`Cursor agent is unavailable while ${operation}: ${error.message}`, { cause: error })
+  }
+  if (error instanceof AuthenticationError) {
+    return new LlmError(error.message, 'AUTH', { cause: error, ...error.status === undefined ? {} : { status: error.status } })
+  }
+  if (error instanceof RateLimitError) {
+    return new LlmError(error.message, 'RATE_LIMIT', {
+      cause: error,
+      ...error.status === undefined ? {} : { status: error.status },
+      ...error.retryAfterMs === undefined ? {} : { providerRetryAfterMs: error.retryAfterMs },
+    })
+  }
+  if (error instanceof ConfigurationError) {
+    return new LlmError(error.message, 'INVALID_REQUEST', {
+      cause: error,
+      ...error.status === undefined ? {} : { status: error.status },
+    })
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  return new LlmError(`Cursor ${operation} failed: ${message}`, 'TRANSPORT', { cause: error })
+}
+
+/** Reject with a timeout error when one iteration produces no event in time. */
+function withStallTimeout<T>(pending: Promise<T>, stallTimeoutMs: number, cancel: () => Promise<void>): Promise<T> {
+  if (stallTimeoutMs <= 0) return pending
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new LlmError(`Cursor run produced no event for ${String(stallTimeoutMs)} ms`, 'TIMEOUT'))
+      void cancel().catch(() => undefined)
+    }, stallTimeoutMs)
+  })
+  return Promise.race([pending, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer)
+  })
+}
+
+/** Convert Cursor's usage record into the harness's optional disjoint counters. */
+function toCursorUsage(usage: SdkTokenUsage): CursorTokenUsage {
+  return {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    totalTokens: usage.totalTokens,
+    ...usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens },
+  }
+}
+
+/** Read the `type` tag of a message that may come from a newer SDK build. */
+function sdkTypeOf(message: unknown): string {
+  if (typeof message === 'object' && message !== null && 'type' in message) {
+    const tag = Reflect.get(message, 'type')
+    if (typeof tag === 'string') return tag
+  }
+  return 'unknown'
+}
+
+/** Translate one SDK message into the stable raw-event vocabulary. */
+function toRawEvents(message: SDKMessage): CursorRawEvent[] {
+  switch (message.type) {
+    case 'system':
+      return [{ type: 'init', agentId: message.agent_id }]
+    case 'thinking':
+      return [{ type: 'thinking', text: message.text }]
+    case 'assistant': {
+      const text = message.message.content
+        .flatMap(part => part.type === 'text' ? [part.text] : [])
+        .join('')
+      const tools = message.message.content
+        .flatMap(part => part.type === 'tool_use'
+          ? [{ type: 'tool-start' as const, callId: part.id, name: part.name, args: part.input }]
+          : [])
+      return [...text.length === 0 ? [] : [{ type: 'text' as const, text }], ...tools]
+    }
+    case 'tool_call': {
+      if (message.status === 'running') {
+        return [{ type: 'tool-start', callId: message.call_id, name: message.name, args: message.args }]
+      }
+      return [{
+        type: 'tool-end',
+        callId: message.call_id,
+        name: message.name,
+        result: message.result,
+        isError: message.status === 'error',
+      }]
+    }
+    case 'usage':
+      return [{ type: 'usage', usage: toCursorUsage(message.usage) }]
+    case 'status':
+      return [{ type: 'status', status: message.status, ...message.message === undefined ? {} : { message: message.message } }]
+    case 'summary':
+      return [{ type: 'ignored', sdkType: 'summary' }]
+    case 'request':
+    case 'task':
+    case 'user':
+      return [{ type: 'ignored', sdkType: message.type }]
+    default:
+      return [{ type: 'ignored', sdkType: sdkTypeOf(message) }]
+  }
+}
+
+/**
+ * Discover models available to the authenticated Cursor API key.
+ * @param apiKey - normalized Cursor API key.
+ * @returns models returned by `Cursor.models.list()`.
+ */
+export async function listCursorModels(apiKey: string): Promise<readonly SDKModel[]> {
+  try {
+    return await Cursor.models.list({ apiKey })
+  } catch (error: unknown) {
+    throw normalizeCursorError(error, 'listing models')
+  }
+}
+
+const VALID_MCP_SKILLS_MODES: ReadonlySet<string> = new Set(['approve', 'auto', 'disabled'])
+
+/** Read an optional `skills` mode from a configured MCP server entry. */
+function mcpSkillsField(value: object): { skills?: McpSkillsMode } {
+  const field = fieldOf(value, 'skills')
+  if (typeof field === 'string' && VALID_MCP_SKILLS_MODES.has(field)) {
+    return { skills: field as McpSkillsMode }
+  }
+  return {}
+}
+
+/** Read an optional OAuth config block from an HTTP/SSE MCP server entry. */
+function mcpAuthField(value: object): { auth?: { CLIENT_ID: string; CLIENT_SECRET?: string; scopes?: string[] } } {
+  const field = fieldOf(value, 'auth')
+  if (typeof field !== 'object' || field === null) return {}
+  const clientId = typedStringField(field, 'CLIENT_ID')
+  if (clientId === undefined) return {}
+  const clientSecret = typedStringField(field, 'CLIENT_SECRET')
+  const scopesRaw = fieldOf(field, 'scopes')
+  const scopes = Array.isArray(scopesRaw) && scopesRaw.every(item => typeof item === 'string') ? scopesRaw : undefined
+  return {
+    auth: {
+      CLIENT_ID: clientId,
+      ...clientSecret === undefined ? {} : { CLIENT_SECRET: clientSecret },
+      ...scopes === undefined ? {} : { scopes },
+    },
+  }
+}
+
+/**
+ * Validate inline MCP entries into the SDK's typed configuration.
+ * @param raw - untrusted MCP server records from plugin configuration.
+ * @returns validated SDK MCP server definitions.
+ */
+export function parseMcpServers(raw: Record<string, unknown>): Record<string, McpServerConfig> {
+  const servers: Record<string, McpServerConfig> = {}
+  for (const [name, value] of Object.entries(raw)) {
+    if (typeof value !== 'object' || value === null) {
+      throw new HarnessError(`mcpServers.${name} must be an object`, 'INVALID_CONFIG')
+    }
+    const command = fieldOf(value, 'command')
+    const url = fieldOf(value, 'url')
+    if (typeof command === 'string') {
+      const cwd = typedStringField(value, 'cwd')
+      servers[name] = {
+        type: 'stdio',
+        command,
+        ...stringArrayField(value, 'args'),
+        ...stringRecordField(value, 'env'),
+        ...cwd === undefined ? {} : { cwd },
+        ...mcpSkillsField(value),
+      }
+      continue
+    }
+    if (typeof url === 'string') {
+      const declaredType = typedStringField(value, 'type')
+      const transport = declaredType === 'sse' ? 'sse' : 'http'
+      const headers = namedStringRecordField(value, 'headers')
+      servers[name] = {
+        type: transport,
+        url,
+        ...headers === undefined ? {} : { headers },
+        ...mcpAuthField(value),
+        ...mcpSkillsField(value),
+      }
+      continue
+    }
+    throw new HarnessError(`mcpServers.${name} must declare a command or a url`, 'INVALID_CONFIG')
+  }
+  return servers
+}
+
+/** Read one field of a configured object without trusting its declared type. */
+function fieldOf(value: object, key: string): unknown {
+  return (value as Record<string, unknown>)[key]
+}
+
+/** Read one optional string field from a validated object. */
+function typedStringField(value: object, key: string): string | undefined {
+  const field = fieldOf(value, key)
+  return typeof field === 'string' ? field : undefined
+}
+
+/** Project an optional string array field into a spreadable fragment. */
+function stringArrayField(value: object, key: string): { args?: string[] } {
+  const field = fieldOf(value, key)
+  return Array.isArray(field) && field.every(item => typeof item === 'string') ? { args: field } : {}
+}
+
+/** Read an optional string-to-string map field from a validated object. */
+function namedStringRecordField(value: object, key: string): Record<string, string> | undefined {
+  const field = fieldOf(value, key)
+  if (typeof field !== 'object' || field === null) return undefined
+  const entries = Object.entries(field).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  return entries.length === 0 ? undefined : Object.fromEntries(entries)
+}
+
+/** Project an optional string record field into a spreadable fragment. */
+function stringRecordField(value: object, key: string): { env?: Record<string, string> } {
+  const record = namedStringRecordField(value, key)
+  return record === undefined ? {} : { env: record }
+}
+
+/** Convert a narrow prompt payload into `@cursor/sdk`'s send input. */
+function toSdkPrompt(prompt: CursorPromptInput): string | SDKUserMessage {
+  if (typeof prompt === 'string') return prompt
+  const images: SDKImage[] | undefined = prompt.images === undefined || prompt.images.length === 0
+    ? undefined
+    : prompt.images.map(image => ({ data: image.data, mimeType: image.mimeType }))
+  return images === undefined ? prompt.text : { text: prompt.text, images }
+}
+
+/** Wrap one SDK run in the narrow streaming contract. */
+function wrapRun(run: Run, stallTimeoutMs: number): CursorRunHandle {
+  const cancel = async (): Promise<void> => {
+    try {
+      await run.cancel()
+    } catch (error: unknown) {
+      throw normalizeCursorError(error, 'cancelling the run')
+    }
+  }
+  return {
+    runId: run.id,
+    cancel,
+    async *stream() {
+      const iterator = run.stream()
+      let sawTerminalStatus = false
+      try {
+        while (true) {
+          const next = await withStallTimeout(iterator.next(), stallTimeoutMs, cancel)
+          if (next.done === true) break
+          for (const event of toRawEvents(next.value)) {
+            if (event.type === 'status' && (event.status === 'ERROR' || event.status === 'CANCELLED' || event.status === 'EXPIRED')) {
+              sawTerminalStatus = true
+            }
+            yield event
+          }
+        }
+        if (!sawTerminalStatus && run.status === 'error') {
+          const message = run.error?.message ?? 'Cursor run ended with an error'
+          yield { type: 'status', status: 'ERROR', message }
+        } else if (!sawTerminalStatus && run.status === 'cancelled') {
+          yield { type: 'status', status: 'CANCELLED', ...run.error?.message === undefined ? {} : { message: run.error.message } }
+        }
+      } catch (error: unknown) {
+        throw normalizeCursorError(error, 'streaming the run')
+      } finally {
+        await iterator.return(undefined)
+      }
+    },
+  }
+}
+
+/** Build `@cursor/sdk`'s `ModelSelection` from id, optional params, and optional maxMode. */
+function toSdkModelSelection(
+  id: string,
+  params?: readonly CursorModelParam[],
+  maxMode?: boolean,
+): SdkModelSelection {
+  return {
+    id,
+    ...params === undefined || params.length === 0 ? {} : { params: params.map(param => ({ id: param.id, value: param.value })) },
+    ...maxMode === undefined ? {} : { maxMode },
+  }
+}
+
+/** Wrap one SDK agent in the narrow handle contract. */
+function wrapAgent(agent: SDKAgent, stallTimeoutMs: number): CursorAgentHandle {
+  return {
+    agentId: agent.agentId,
+    async send(prompt, options) {
+      const sendOptions: SendOptions = options?.modelId === undefined
+        ? {}
+        : { model: toSdkModelSelection(options.modelId, options.modelParams, options.maxMode) }
+      try {
+        return wrapRun(await agent.send(toSdkPrompt(prompt), sendOptions), stallTimeoutMs)
+      } catch (error: unknown) {
+        throw normalizeCursorError(error, 'sending a prompt')
+      }
+    },
+    close() {
+      agent.close()
+      return Promise.resolve()
+    },
+  }
+}
+
+/** The production backend over the official `@cursor/sdk`. */
+export class OfficialCursorSdkBackend implements CursorSdkBackend {
+  /**
+   * @param stallTimeoutMs - no-event watchdog applied to every run.
+   */
+  constructor(private readonly stallTimeoutMs: number) {}
+
+  async create(params: CursorCreateParams): Promise<CursorAgentHandle> {
+    const options: SdkAgentOptions = {
+      apiKey: params.apiKey,
+      model: toSdkModelSelection(params.modelId, params.modelParams, params.maxMode),
+    }
+    if (params.runtime === 'cloud') {
+      options.cloud = {
+        repos: params.cloudRepos.map(repo => ({ ...repo })),
+        autoCreatePR: params.cloudAutoCreatePR,
+      }
+    } else {
+      options.local = {
+        autoReview: params.autoReview,
+        settingSources: [...params.settingSources] satisfies SettingSource[],
+        ...params.cwd === undefined ? {} : { cwd: params.cwd },
+      }
+    }
+    if (params.mcpServers !== undefined) options.mcpServers = parseMcpServers(params.mcpServers)
+    try {
+      return wrapAgent(await Agent.create(options), this.stallTimeoutMs)
+    } catch (error: unknown) {
+      throw normalizeCursorError(error, 'creating an agent')
+    }
+  }
+
+  async resume(params: CursorResumeParams): Promise<CursorAgentHandle> {
+    const options: Partial<SdkAgentOptions> = {
+      apiKey: params.apiKey,
+      model: toSdkModelSelection(params.modelId, params.modelParams, params.maxMode),
+    }
+    if (params.runtime !== 'cloud') {
+      options.local = {
+        autoReview: params.autoReview,
+        settingSources: [...params.settingSources] satisfies SettingSource[],
+        ...params.cwd === undefined ? {} : { cwd: params.cwd },
+      }
+    }
+    if (params.mcpServers !== undefined) options.mcpServers = parseMcpServers(params.mcpServers)
+    try {
+      return wrapAgent(await Agent.resume(params.agentId, options), this.stallTimeoutMs)
+    } catch (error: unknown) {
+      throw normalizeCursorError(error, 'resuming an agent')
+    }
+  }
+}

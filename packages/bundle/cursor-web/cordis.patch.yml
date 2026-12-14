@@ -1,0 +1,38 @@
+# Cursor-first Web overlay, applied after @deepseek-ai/dsh-web-app and
+# @deepseek-ai/dsh-cursor-base. Only rows declared by the Web bundle appear
+# here.
+
+- id: ui-settings-account
+  disabled: true
+
+- id: ui-account-notifications
+  disabled: true
+
+- id: ui-settings-agent-loop
+  disabled: true
+
+- id: deepseek-chat-import
+  disabled: true
+
+# Disable DSH-native presets that mount raw-LLM compaction or redundant local tools.
+- id: preset-standard
+  disabled: true
+
+- id: preset-chat
+  disabled: true
+
+- id: preset-ptc
+  disabled: true
+
+- id: preset-minimal
+  disabled: true
+
+- id: preset-cordis
+  disabled: true
+
+# The Web editor and the Plugins page still own this row; only its default
+# changes, and `cursor` is declared by presets/cursor.patch.yml.
+- id: agent-preset-registry
+  disabled: false
+  config:
+    default: cursor
