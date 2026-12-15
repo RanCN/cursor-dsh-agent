@@ -27,7 +27,7 @@ English | [中文](README.zh.md)
 
 The `cursor-web` profile lists `dsh-base`, `dsh-web-app`, `dsh-cursor-base`, and this bundle, in that order. The layer addresses only rows the Web bundle declares, which keeps `cursor-headless` free of unknown targets. A user patch can re-enable any hidden row or select another preset.
 
-The `cursor` preset declares no plugins. Cursor owns the system prompt, tools, approvals, and context management for its runs, so a preset that mounted DSH persona, filesystem, shell, or compaction rows would add dead configuration rather than capabilities.
+The `cursor` preset mounts only Web-bridging rows: `@deepseek-ai/dsh-skill-filesystem` (configured with `.cursor/skills` and `.claude/skills` project and user roots, without `@deepseek-ai/dsh-tool-skill`) so `/` skill completion and previews mirror Cursor's local skill roots, and `@deepseek-ai/dsh-plan-mode` so Web plan controls bridge into Cursor's native plan mode. Cursor still owns the system prompt, tools, approvals, and context management for its runs, so DSH persona, filesystem, shell, or compaction rows remain omitted.
 
 -----
 
@@ -43,7 +43,7 @@ The bundle has no runtime module; its substance is `cordis.patch.yml` plus `pres
 | `ui-settings-agent-loop` | Disabled: no settings card for the default loop this profile does not mount. |
 | `deepseek-chat-import` | Disabled: no DeepSeek chat importer. |
 | `agent-preset-registry` | Kept enabled with `default: cursor`. |
-| `preset-cursor` | Inserted declaration with an empty plugin list. |
+| `preset-cursor` | Inserted declaration mounting `skill-filesystem` (for Web `/` skill completion) and `plan-mode` (for Web plan UI). |
 
 The model selector keeps using the `cursor-sdk` catalog that `cursor-base` mounts, so the Cursor models appear without a DeepSeek provider.
 
@@ -66,7 +66,7 @@ The model selector keeps using the `cursor-sdk` catalog that `cursor-base` mount
 
 #### What the model sees
 
-No DSH preset plugin contributes prompt text, tools, or runtime context: `preset-cursor` declares `plugins: []`. Each Cursor run receives the prompt the Cursor driver assembles and Cursor's own harness prompt.
+No DSH preset plugin contributes DSH tools or a DSH skill catalog: `preset-cursor` mounts `skill-filesystem` without `tool-skill` so Web `/` completion lists project and user skills while `@cursor/sdk` owns skill discovery for the model, and `plan-mode` bridges logged plan state into Cursor's native plan mode. Each Cursor run receives the prompt the Cursor driver assembles and Cursor's own harness prompt.
 
 #### Token effect
 
@@ -82,7 +82,7 @@ The preset adds no request prefix, so it neither creates nor invalidates Cursor 
 
 - **Web rows stay mounted elsewhere** — the disabled rows remain declared by `dsh-web-app`; a custom profile that mounts the Web bundle without this layer keeps them.
 - **No DSH settings for Cursor** — this layer hides account and loop cards but adds no Cursor settings page; `CURSOR_API_KEY`, runtime, and model list come from the profile patch, environment, or credentials file.
-- **Preset is empty by design** — adding DSH tools to `preset-cursor` would not affect Cursor runs.
+- **No DSH tools in preset** — adding DSH tools or `tool-skill` to `preset-cursor` would either be ignored by Cursor runs or duplicate Cursor's own skill catalog.
 
 <a id="dev-note"></a>
 ### Dev Note

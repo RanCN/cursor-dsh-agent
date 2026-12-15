@@ -14,7 +14,7 @@ import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { z } from 'zod'
 
 /** Skill sources produced by filesystem root discovery. */
-export type FileSystemSkillSource = 'project-dsh' | 'project-agents' | 'custom' | 'user-dsh' | 'user-agents' | 'bundled'
+export type FileSystemSkillSource = 'project-dsh' | 'project-agents' | 'project-custom' | 'custom' | 'user-dsh' | 'user-agents' | 'bundled'
 
 /** Filesystem operations required by {@link scanSkillRoots}; satisfied by `ctx.fs` and `ExecHostContext.files`. */
 export type SkillDiscoveryFiles = Pick<FileSystem, 'resolve' | 'processPath' | 'stat' | 'listDir' | 'readText'>
@@ -31,8 +31,12 @@ export interface SkillDiscoveryRootSpec {
 
 /** Request passed to {@link scanSkillRoots}. */
 export interface SkillDiscoveryRequest {
-  /** Working directory from which to locate `.git` and scan `.dsh/skills` and `.agents/skills`. */
+  /** Working directory from which to locate `.git` and scan project skill directories. */
   readonly projectCwd?: string | undefined
+  /** Whether default `.dsh/skills` and `.agents/skills` project roots are included when `projectCwd` is set. Defaults to `true`. */
+  readonly includeDefaultProjectDirs?: boolean | undefined
+  /** Additional project-relative skill directories resolved under the discovered project root. */
+  readonly extraProjectDirs?: readonly string[] | undefined
   /** Explicit roots to scan (appended after project roots when `projectCwd` is also set). */
   readonly roots?: readonly SkillDiscoveryRootSpec[] | undefined
   /** When true, only resolve root paths without listing or reading files. */
@@ -82,6 +86,8 @@ export interface SkillDiscoveryRootResult {
 
 /** Result returned by {@link scanSkillRoots}. */
 export interface SkillDiscoveryResult {
+  /** Resolved project root when `projectCwd` was provided. */
+  readonly projectRoot?: string | undefined
   /** Outcomes for each scanned root in request order. */
   readonly roots: readonly SkillDiscoveryRootResult[]
 }
@@ -102,7 +108,7 @@ const skillDiscoveryEntrySchema = z.discriminatedUnion('kind', [
 ])
 
 const skillDiscoveryRootResultSchema = z.object({
-  source: z.enum(['project-dsh', 'project-agents', 'custom', 'user-dsh', 'user-agents', 'bundled']),
+  source: z.enum(['project-dsh', 'project-agents', 'project-custom', 'custom', 'user-dsh', 'user-agents', 'bundled']),
   path: z.string(),
   error: z.string().optional(),
   entries: z.array(skillDiscoveryEntrySchema),
@@ -110,6 +116,7 @@ const skillDiscoveryRootResultSchema = z.object({
 
 /** Validation schema for {@link SkillDiscoveryResult}. */
 export const skillDiscoveryResultSchema: z.ZodType<SkillDiscoveryResult> = z.object({
+  projectRoot: z.string().optional(),
   roots: z.array(skillDiscoveryRootResultSchema),
 })
 
@@ -165,6 +172,7 @@ export async function scanSkillRoots(
   }
 
   const specs: SkillDiscoveryRootSpec[] = []
+  let resolvedProjectRoot: string | undefined
   if (request.projectCwd !== undefined) {
     const start = host.path.resolve(host.cwd, request.projectCwd)
     let projectRoot = start
@@ -180,17 +188,28 @@ export async function scanSkillRoots(
       current = parent
     }
     host.signal?.throwIfAborted()
-    specs.push(
-      { source: 'project-dsh', path: host.path.join(projectRoot, '.dsh', 'skills') },
-      { source: 'project-agents', path: host.path.join(projectRoot, '.agents', 'skills') },
-    )
+    resolvedProjectRoot = projectRoot
+    if (request.includeDefaultProjectDirs !== false) {
+      specs.push(
+        { source: 'project-dsh', path: host.path.join(projectRoot, '.dsh', 'skills') },
+        { source: 'project-agents', path: host.path.join(projectRoot, '.agents', 'skills') },
+      )
+    }
+    if (request.extraProjectDirs !== undefined) {
+      for (const relDir of request.extraProjectDirs) {
+        specs.push({ source: 'project-custom', path: host.path.resolve(projectRoot, relDir) })
+      }
+    }
   }
   if (request.roots !== undefined) {
     specs.push(...request.roots)
   }
 
   if (request.resolveOnly === true) {
-    return { roots: specs.map(spec => ({ source: spec.source, path: spec.path, entries: [] })) }
+    return {
+      ...resolvedProjectRoot === undefined ? {} : { projectRoot: resolvedProjectRoot },
+      roots: specs.map(spec => ({ source: spec.source, path: spec.path, entries: [] })),
+    }
   }
 
   const roots: SkillDiscoveryRootResult[] = []
@@ -301,5 +320,8 @@ export async function scanSkillRoots(
     }
   }
 
-  return { roots }
+  return {
+    ...resolvedProjectRoot === undefined ? {} : { projectRoot: resolvedProjectRoot },
+    roots,
+  }
 }

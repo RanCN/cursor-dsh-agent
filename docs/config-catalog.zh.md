@@ -139,6 +139,57 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-loop -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-loop-cursor -->
+<a id="deepseek-aidsh-agent-loop-cursor"></a>
+
+## `@deepseek-ai/dsh-agent-loop-cursor`
+
+- `inject`: `agents` · `sessions` · `sessionProjections` · `sessionData`
+- `source`: [`packages/core/agent-loop-cursor/src/config.ts`](../packages/core/agent-loop-cursor/src/config.ts)
+
+```ts config-catalog
+/** Loop configuration; every deployment-varying choice is a Config field. */
+export interface Config {
+  /** Provider route the virtual catalog and this loop share. */
+  provider: string
+  /** Credential reference name holding the Cursor API key. */
+  apiKeyEnv: string
+  /** Model id used when no Session selection exists. */
+  defaultModel: string
+  /** `local` runs on this machine; `cloud` uses Cursor's hosted VM. */
+  runtime: 'local' | 'cloud'
+  /** Working directory override for local runs; otherwise the Session header `cwd`. */
+  defaultCwd?: string
+  /** Whether Cursor's Auto-review classifier gates local tool calls. */
+  autoReview: boolean
+  /** Ambient Cursor settings layers inherited by local runs. */
+  settingSources: ('project' | 'user')[]
+  /** Cloud repositories; empty starts a no-repo cloud agent when enabled on the account. */
+  cloudRepos: CursorCloudRepoConfig[]
+  /** Whether a cloud run opens a pull request. */
+  cloudAutoCreatePR: boolean
+  /** Inline MCP servers for local runs; they do not survive `Agent.resume()`. */
+  mcpServers?: Record<string, unknown>
+  /** Atomic JSON fallback for the session binding when no storage domain is mounted. */
+  bindingFallbackPath?: string
+  /** No-event watchdog for one run; `0` disables the extra client-side bound. */
+  stallTimeoutMs: number
+  /** Recreate the Cursor agent on a model switch, or pass the model per send. */
+  modelSwitchPolicy: 'recreate' | 'pass-through'
+  /** Bound on the history prefix replayed into a recreated Cursor agent. */
+  bootstrapHistoryMaxChars: number
+}
+
+/** One cloud-runtime repository selection. */
+export interface CursorCloudRepoConfig {
+  /** Git repository URL. */
+  url: string
+  /** Branch, tag, or commit the cloud agent starts from. */
+  startingRef?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-loop-cursor -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-preset -->
 <a id="deepseek-aidsh-agent-preset"></a>
 
@@ -4716,7 +4767,9 @@ export interface Config {
   dshHome?: string
   /** Shared agent config root. Defaults to `$DSH_AGENTS_HOME` or `~/.agents`. */
   agentsHome?: string
-  /** Additional skill roots scanned after project roots and before user roots. */
+  /** Additional project-relative skill directories scanned under the resolved project root after `.agents/skills`. */
+  projectSkillDirs?: string[]
+  /** Additional skill roots scanned after project roots and before user roots. Supports `~/` expansion. */
   customSkillDirs?: string[]
   /** Whether host-local skill roots are watched for catalog changes. */
   watch?: boolean
@@ -6635,6 +6688,7 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-conversation` | — | [`packages/client/ui-conversation/src/index.ts`](../packages/client/ui-conversation/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-cordis` | — | [`packages/extensions/ui-cordis/src/index.ts`](../packages/extensions/ui-cordis/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-creation-recommendations` | — | [`packages/client/ui-creation-recommendations/src/index.ts`](../packages/client/ui-creation-recommendations/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-cursor-fast` | — | [`packages/client/ui-cursor-fast/src/index.ts`](../packages/client/ui-cursor-fast/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-deliverables` | `connection` · `sessionQuery` · `desktopFiles` · `workspaceFiles` · `fs` · `sandboxPolicy` · `workspaceChanges` | [`packages/client/ui-deliverables/src/index.ts`](../packages/client/ui-deliverables/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-device-info` | — | [`packages/client/ui-device-info/src/index.ts`](../packages/client/ui-device-info/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-directory-picker-browse` | — | [`packages/client/ui-directory-picker-browse/src/index.ts`](../packages/client/ui-directory-picker-browse/src/index.ts) |
@@ -6794,6 +6848,8 @@ export interface Config {
 | `@deepseek-ai/dsh-client-test-runtime` | — | [`packages/test-support/client-runtime/src/index.ts`](../packages/test-support/client-runtime/src/index.ts) |
 | `@deepseek-ai/dsh-client-web` | — | [`packages/client/web/src/index.ts`](../packages/client/web/src/index.ts) |
 | `@deepseek-ai/dsh-cmdline` | — | [`packages/boot/cmdline/src/index.ts`](../packages/boot/cmdline/src/index.ts) |
+| `@deepseek-ai/dsh-cursor-base` | — | [`packages/bundle/cursor-base/src/index.ts`](../packages/bundle/cursor-base/src/index.ts) |
+| `@deepseek-ai/dsh-cursor-web` | — | [`packages/bundle/cursor-web/src/index.ts`](../packages/bundle/cursor-web/src/index.ts) |
 | `@deepseek-ai/dsh-deque` | — | [`packages/util/deque/src/index.ts`](../packages/util/deque/src/index.ts) |
 | `@deepseek-ai/dsh-error` | — | [`packages/util/error/src/index.ts`](../packages/util/error/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-badge-skill-bundle` | — | [`packages/experimental/badge-skill-bundle/src/index.ts`](../packages/experimental/badge-skill-bundle/src/index.ts) |

@@ -27,7 +27,7 @@ kind: "package-bundle"
 
 `cursor-web` profile 按顺序列出 `dsh-base`、`dsh-web-app`、`dsh-cursor-base` 与本 bundle。该层只寻址 Web bundle 声明的行，因此 `cursor-headless` 不会遇到未知目标。用户 patch 可以重新启用任意隐藏行或选择其他 preset。
 
-`cursor` preset 不声明任何插件。Cursor 负责其运行的系统提示、工具、审批与上下文管理，因此挂载 DSH persona、文件系统、Shell 或压缩行的 preset 只会增加无效配置，而不会增加能力。
+`cursor` preset 只挂载面向 Web 桥接的行：`@deepseek-ai/dsh-skill-filesystem`（配置 `.cursor/skills` 与 `.claude/skills` 的项目根和用户根，不挂载 `@deepseek-ai/dsh-tool-skill`）让 `/` 技能补全和预览与 Cursor 本地技能目录保持一致，以及 `@deepseek-ai/dsh-plan-mode` 将 Web 计划界面桥接到 Cursor 原生计划模式。Cursor 仍负责其运行的系统提示、工具、审批与上下文管理，因此继续省略 DSH persona、文件系统、Shell 与压缩行。
 
 -----
 
@@ -43,7 +43,7 @@ kind: "package-bundle"
 | `ui-settings-agent-loop` | 禁用：不再显示本 profile 未挂载的默认驱动器设置卡。 |
 | `deepseek-chat-import` | 禁用：不再提供 DeepSeek 对话导入。 |
 | `agent-preset-registry` | 保持启用，默认值 `cursor`。 |
-| `preset-cursor` | 插入的空插件列表声明。 |
+| `preset-cursor` | 插入的声明，挂载 `skill-filesystem`（供 Web `/` 技能补全）与 `plan-mode`（供 Web 计划界面）。 |
 
 模型选择器继续使用 `cursor-base` 挂载的 `cursor-sdk` 目录，因此无需 DeepSeek provider 即可显示 Cursor 模型。
 
@@ -66,7 +66,7 @@ kind: "package-bundle"
 
 #### 模型看到什么
 
-没有任何 DSH preset 插件贡献提示文本、工具或运行时上下文：`preset-cursor` 声明 `plugins: []`。每次 Cursor 运行只接收 Cursor 驱动器组装的提示与 Cursor 自己的框架提示。
+没有任何 DSH preset 插件贡献 DSH 工具或 DSH 技能目录：`preset-cursor` 只挂载 `skill-filesystem` 而不挂载 `tool-skill`，使 Web `/` 补全能列出项目与用户技能，而面向模型的技能发现仍由 `@cursor/sdk` 负责；`plan-mode` 仅将记录的计划状态桥接到 Cursor 原生计划模式。每次 Cursor 运行只接收 Cursor 驱动器组装的提示与 Cursor 自己的框架提示。
 
 #### Token 影响
 
@@ -82,7 +82,7 @@ kind: "package-bundle"
 
 - **Web 行仍在别处挂载** — 被禁用的行仍由 `dsh-web-app` 声明；未挂载本层的自定义 profile 会保留它们。
 - **没有 Cursor 的 DSH 设置** — 本层隐藏账号与驱动器设置卡，但不新增 Cursor 设置页；`CURSOR_API_KEY`、运行时与模型列表来自 profile patch、环境或凭证文件。
-- **preset 有意为空** — 向 `preset-cursor` 添加 DSH 工具不会影响 Cursor 运行。
+- **preset 不挂载 DSH 工具** — 向 `preset-cursor` 添加 DSH 工具或 `tool-skill` 要么不会被 Cursor 运行使用，要么会与 Cursor 自身的技能目录重复。
 
 <a id="dev-note"></a>
 ### 开发备注

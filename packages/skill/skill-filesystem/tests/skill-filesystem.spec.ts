@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -1101,5 +1101,113 @@ describe('FileSystemSkillProvider', () => {
     const ctx = await setupLocal(home)
     const controller = new AbortController()
     expect((await ctx.skills.list({ signal: controller.signal })).map(skill => skill.name)).toEqual(['local-skill'])
+  })
+
+  it('discovers configured projectSkillDirs under the resolved git root in precedence order', async () => {
+    const home = await tempDir('skill-project-dirs-home')
+    const repo = await tempDir('skill-project-dirs-repo')
+    const nested = join(repo, 'packages/app')
+    const customDir = join(home, 'custom-skills')
+    await mkdir(join(repo, '.git'), { recursive: true })
+    await mkdir(nested, { recursive: true })
+
+    await writeSkill(join(repo, '.dsh/skills'), 'shared-dsh', 'From project-dsh')
+    await writeSkill(join(repo, '.agents/skills'), 'shared-dsh', 'Shadowed by project-dsh')
+    await writeSkill(join(repo, '.agents/skills'), 'shared-agents', 'From project-agents')
+    await writeSkill(join(repo, '.cursor/skills'), 'shared-agents', 'Shadowed by project-agents')
+    await writeSkill(join(repo, '.cursor/skills'), 'shared-extra', 'From .cursor/skills')
+    await writeSkill(join(repo, '.claude/skills'), 'shared-extra', 'Shadowed by .cursor/skills')
+    await writeSkill(join(repo, '.claude/skills'), 'claude-only', 'From .claude/skills', 'Claude skill body.')
+    await writeSkill(customDir, 'claude-only', 'Shadowed by project-custom')
+    await writeSkill(customDir, 'custom-only', 'From custom')
+
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(SkillFileSystem, {
+      dshHome: join(home, '.dsh'),
+      agentsHome: join(home, '.agents'),
+      projectSkillDirs: ['.cursor/skills', '.claude/skills'],
+      customSkillDirs: [customDir],
+      watch: false,
+    })
+
+    const listed = await ctx.skills.list({ cwd: nested })
+    expect(listed.map(skill => [skill.name, skill.source, skill.description])).toEqual([
+      ['claude-only', 'project-custom', 'From .claude/skills'],
+      ['custom-only', 'custom', 'From custom'],
+      ['shared-agents', 'project-agents', 'From project-agents'],
+      ['shared-dsh', 'project-dsh', 'From project-dsh'],
+      ['shared-extra', 'project-custom', 'From .cursor/skills'],
+    ])
+    const loaded = await ctx.skills.get('claude-only', { cwd: nested })
+    expect(loaded?.content).toBe('Claude skill body.')
+    expect(loaded?.path).toBe(join(repo, '.claude/skills/claude-only/SKILL.md'))
+  })
+
+  it('scans only explicit projectSkillDirs when includeDefaultRoots is false', async () => {
+    const home = await tempDir('skill-project-dirs-isolated-home')
+    const repo = await tempDir('skill-project-dirs-isolated-repo')
+    await mkdir(join(repo, '.git'), { recursive: true })
+    await writeSkill(join(repo, '.agents/skills'), 'agents-ignored', 'Ignored default project skill')
+    await writeSkill(join(repo, '.claude/skills'), 'claude-included', 'Included project skill')
+    await writeSkill(join(home, '.dsh/skills'), 'user-ignored', 'Ignored user skill')
+
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(SkillFileSystem, {
+      includeDefaultRoots: false,
+      dshHome: join(home, '.dsh'),
+      agentsHome: join(home, '.agents'),
+      projectSkillDirs: ['.claude/skills'],
+      watch: false,
+    })
+
+    expect((await ctx.skills.list({ cwd: repo })).map(skill => [skill.name, skill.source])).toEqual([
+      ['claude-included', 'project-custom'],
+    ])
+  })
+
+  it.each([
+    '',
+    '   ',
+    '/abs/skills',
+    '~/.claude/skills',
+    '../outside/skills',
+    'nested/../../outside',
+  ])('rejects invalid projectSkillDirs entry %j at load', (entry) => {
+    const ctx = new Context()
+    expect(() => new SkillFileSystem.FileSystemSkillProvider(
+      ctx,
+      { invalidate: () => {}, signal: new AbortController().signal },
+      { projectSkillDirs: [entry], watch: false },
+    )).toThrow(TypeError)
+  })
+
+  it('expands tilde prefixes in customSkillDirs', async () => {
+    const home = await tempDir('skill-tilde-custom')
+    const ctx = new Context()
+    const fsFiber = await ctx.plugin(TestFileSystem)
+    onTestFinished(() => fsFiber.dispose())
+    const resolvedPaths: string[] = []
+    const fs = ctx.fs as TestFileSystem
+    const originalResolve = fs.resolve.bind(fs)
+    fs.resolve = async (targetPath: string) => {
+      resolvedPaths.push(targetPath)
+      return await originalResolve(targetPath)
+    }
+
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(SkillFileSystem, {
+      includeDefaultRoots: false,
+      dshHome: join(home, '.dsh'),
+      agentsHome: join(home, '.agents'),
+      customSkillDirs: ['~/.claude/skills'],
+      watch: false,
+    })
+
+    await ctx.skills.list()
+    expect(resolvedPaths).toContain(join(homedir(), '.claude/skills'))
   })
 })

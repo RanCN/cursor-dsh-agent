@@ -859,4 +859,49 @@ describe('skill roots in a non-local execution host', () => {
       await afterCtx.fiber.dispose()
     }
   })
+
+  it('discovers configured projectSkillDirs on a non-local execution host', async () => {
+    const { home, workspace } = await checkouts()
+    await writeSkill(join(workspace, '.claude/skills'), 'claude-remote', 'Remote Claude skill', 'Remote Claude body.')
+
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(ExecHostRegistry, {
+      maxFrameBytes: 64 * 1024, maxMessageBytes: 1024 * 1024, maxPending: 8,
+      cancelGraceMs: 2000, killGraceMs: 500, connectTimeoutMs: 10_000,
+    })
+    const registry = ctx.get('execHosts')!
+    ctx.effect(() => registry.register({ handle: registry.handle('build'), displayName: 'Build host' }, {
+      async open() {
+        const toDaemon = new PassThrough()
+        const toHost = new PassThrough()
+        const ended = serveConnection({ input: toDaemon, output: toHost, mechanisms: ['transport'], authTimeoutMs: 5000 })
+        return { input: toHost, output: toDaemon, security: { kind: 'authenticated-transport' }, ended, close: () => { toDaemon.end() } }
+      },
+    }))
+    await ctx.plugin(SkillFileSystem, {
+      dshHome: join(home, '.dsh'),
+      agentsHome: join(home, '.agents'),
+      projectSkillDirs: ['.claude/skills'],
+      watch: false,
+    })
+
+    try {
+      const listed = await ctx.skills.list({ cwd: join(workspace, 'sub'), host: 'build' })
+      expect(listed.map(skill => [skill.name, skill.source])).toEqual([
+        ['claude-remote', 'project-custom'],
+        ['installed-skill', 'user-agents'],
+        ['project-skill', 'project-agents'],
+      ])
+      const loaded = await ctx.skills.get('claude-remote', { cwd: join(workspace, 'sub'), host: 'build' })
+      expect(loaded?.content).toBe('Remote Claude body.')
+      expect(loaded?.resourceBase).toEqual({
+        kind: 'directory',
+        path: join(workspace, '.claude/skills/claude-remote'),
+        host: 'build',
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  }, 30_000)
 })

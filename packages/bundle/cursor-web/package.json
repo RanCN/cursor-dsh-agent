@@ -44,7 +44,8 @@
   "dependencies": {
     "@deepseek-ai/dsh-agent-preset": "workspace:*",
     "@deepseek-ai/dsh-client-ui-cursor-fast": "workspace:*",
-    "@deepseek-ai/dsh-plan-mode": "workspace:*"
+    "@deepseek-ai/dsh-plan-mode": "workspace:*",
+    "@deepseek-ai/dsh-skill-filesystem": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
