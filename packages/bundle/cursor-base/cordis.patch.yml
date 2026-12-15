@@ -36,6 +36,9 @@
 - id: session-log-deepseek
   disabled: true
 
+- id: session-telemetry-otel
+  disabled: true
+
 - id: session-title-llm
   disabled: true
 
@@ -73,15 +76,7 @@
             name: Composer 2.5
             description: Cursor first-party coding model
             contextWindow: 200000
-            reasoningParamId: effort
-            defaultReasoningEffort: medium
-            reasoningEfforts:
-              - id: low
-                name: Low
-              - id: medium
-                name: Medium
-              - id: high
-                name: High
+            supportsFast: true
           - id: claude-sonnet-5-5
             name: Claude Sonnet 5.5 (Cursor)
             description: Routed through the Cursor SDK
@@ -101,6 +96,7 @@
             contextWindow: 200000
             reasoningParamId: effort
             defaultReasoningEffort: medium
+            supportsFast: true
             reasoningEfforts:
               - id: low
                 name: Low
@@ -122,6 +118,6 @@
           - user
         cloudRepos: []
         cloudAutoCreatePR: false
-        stallTimeoutMs: 120000
-        modelSwitchPolicy: recreate
+        stallTimeoutMs: 600000
+        modelSwitchPolicy: pass-through
         bootstrapHistoryMaxChars: 8000

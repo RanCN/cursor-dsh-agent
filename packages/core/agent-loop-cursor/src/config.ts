@@ -37,6 +37,8 @@ export interface CursorModelCatalogEntry {
   reasoningEfforts?: CursorReasoningEffortConfig[]
   /** Default reasoning effort id shown when the Session has not chosen one. */
   defaultReasoningEffort?: string
+  /** Whether this model supports Cursor's `fast` (`"true"` / `"false"`) parameter. */
+  supportsFast?: boolean
 }
 
 /** One cloud-runtime repository selection. */
@@ -152,15 +154,14 @@ export const modelCatalogConfigSchema: z<ModelCatalogSettings> = z.object({
       description: z.string().min(1),
     })),
     defaultReasoningEffort: z.string().min(1),
+    supportsFast: z.boolean(),
   })).default([
     {
       id: 'composer-2.5',
       name: 'Composer 2.5',
       description: 'Cursor first-party coding model',
       contextWindow: 200_000,
-      reasoningParamId: 'effort',
-      reasoningEfforts: DEFAULT_REASONING_EFFORTS,
-      defaultReasoningEffort: 'medium',
+      supportsFast: true,
     },
     {
       id: 'claude-sonnet-5-5',
@@ -179,6 +180,7 @@ export const modelCatalogConfigSchema: z<ModelCatalogSettings> = z.object({
       reasoningParamId: 'effort',
       reasoningEfforts: DEFAULT_REASONING_EFFORTS,
       defaultReasoningEffort: 'medium',
+      supportsFast: true,
     },
   ]).description('Fallback models offered by the selector; unknown ids still resolve.'),
 })

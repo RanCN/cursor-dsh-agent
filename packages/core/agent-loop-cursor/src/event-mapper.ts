@@ -63,12 +63,17 @@ function jsonText(value: unknown, fallback: string): string {
   }
 }
 
+/** Whether an active text/reasoning stream is sending incremental deltas or cumulative snapshots. */
+type StreamDeltaMode = 'unknown' | 'incremental' | 'snapshot'
+
 /** Mapper state for one Cursor run. */
 export class CursorEventMapper {
   private nextIndex = 0
   private openBlock: OpenBlock | undefined
   private emittedText = ''
   private emittedThinking = ''
+  private textMode: StreamDeltaMode = 'unknown'
+  private thinkingMode: StreamDeltaMode = 'unknown'
   private readonly pending = new Map<string, string>()
   private runError: LlmFailure | undefined
   private runCancelled = false
@@ -89,6 +94,11 @@ export class CursorEventMapper {
     return this.runCancelled
   }
 
+  /** Whether any mirrored tool call is still awaiting its result. */
+  get hasPendingTools(): boolean {
+    return this.pending.size > 0
+  }
+
   /**
    * Apply one raw Cursor event.
    * @param event - raw event from the run stream.
@@ -105,7 +115,10 @@ export class CursorEventMapper {
         this.appendSnapshot('text', event.text)
         return
       case 'tool-start':
-        this.startTool(event.callId, event.name, event.args)
+        this.startTools([{ callId: event.callId, name: event.name, args: event.args }])
+        return
+      case 'tool-starts':
+        this.startTools(event.calls)
         return
       case 'tool-end':
         this.endTool(event.callId, event.name, event.result, event.isError)
@@ -175,20 +188,39 @@ export class CursorEventMapper {
   }
 
   /**
-   * Append one text fragment into its content block. Cursor may send a
-   * cumulative snapshot or an incremental fragment; an extending snapshot
-   * contributes only its suffix, a non-extending snapshot appends as a
-   * fragment, and a replay of emitted text contributes nothing.
+   * Append one text fragment into its content block. Cursor's local runtime
+   * sends incremental token deltas while legacy/cloud polling may send
+   * cumulative snapshots. Once a fragment does not extend the emitted buffer,
+   * the block locks to incremental mode so repeated short tokens (such as a
+   * closing backtick or punctuation matching the block's first character) are
+   * never dropped.
    */
   private appendSnapshot(kind: 'text' | 'reasoning', snapshot: string): void {
     if (snapshot.length === 0) return
     const emitted = kind === 'text' ? this.emittedText : this.emittedThinking
+    const mode = kind === 'text' ? this.textMode : this.thinkingMode
     let delta: string
-    if (snapshot.startsWith(emitted)) delta = snapshot.slice(emitted.length)
-    else if (emitted.startsWith(snapshot)) return
-    else delta = snapshot
-    if (kind === 'text') this.emittedText = emitted + delta
-    else this.emittedThinking = emitted + delta
+    let nextMode: StreamDeltaMode = mode
+    if (emitted.length === 0) {
+      delta = snapshot
+    } else if (mode === 'incremental') {
+      delta = snapshot
+    } else if (snapshot.length > emitted.length && snapshot.startsWith(emitted)) {
+      nextMode = 'snapshot'
+      delta = snapshot.slice(emitted.length)
+    } else if (mode === 'snapshot' && emitted.startsWith(snapshot)) {
+      return
+    } else {
+      nextMode = 'incremental'
+      delta = snapshot
+    }
+    if (kind === 'text') {
+      this.emittedText = emitted + delta
+      this.textMode = nextMode
+    } else {
+      this.emittedThinking = emitted + delta
+      this.thinkingMode = nextMode
+    }
     if (delta.length === 0) return
     const block = this.ensureBlock(kind)
     block.text += delta
@@ -200,6 +232,8 @@ export class CursorEventMapper {
     this.closeBlock()
     this.emittedText = ''
     this.emittedThinking = ''
+    this.textMode = 'unknown'
+    this.thinkingMode = 'unknown'
   }
 
   /** Return the open block for this kind, closing a different open block first. */
@@ -223,18 +257,53 @@ export class CursorEventMapper {
     this.sink.chunk({ type: 'block-end', index: block.index, block: content })
   }
 
-  /** Mirror one starting tool call; a repeated start keeps the first record. */
-  private startTool(callId: string, name: string, args: unknown): void {
-    if (this.pending.has(callId)) return
+  /**
+   * Advertise one or more starting tool calls as assistant `tool-call` blocks,
+   * flush the owning assistant message via `beforeToolCall`, and then emit the
+   * matching `tool/call` observations. Repeated starts keep the first record.
+   */
+  private startTools(
+    calls: readonly { readonly callId: string; readonly name: string; readonly args: unknown }[],
+  ): void {
+    const fresh: { readonly callId: ToolCallId; readonly name: string; readonly argsJson: string }[] = []
+    const seen = new Set<string>()
+    for (const call of calls) {
+      if (this.pending.has(call.callId) || seen.has(call.callId)) continue
+      seen.add(call.callId)
+      fresh.push({
+        callId: brandString<ToolCallId>(call.callId),
+        name: call.name,
+        argsJson: jsonText(call.args, '{}'),
+      })
+    }
+    if (fresh.length === 0) return
     this.beginToolBoundary()
+    for (const call of fresh) {
+      const index = this.nextIndex++
+      this.sink.chunk({ type: 'block-start', index, blockType: 'tool-call' })
+      this.sink.chunk({
+        type: 'tool-call-delta',
+        index,
+        id: call.callId,
+        name: call.name,
+        argumentsDelta: call.argsJson,
+      })
+      this.sink.chunk({
+        type: 'block-end',
+        index,
+        block: { type: 'tool-call', id: call.callId, name: call.name, arguments: call.argsJson },
+      })
+    }
     this.sink.beforeToolCall?.()
-    this.pending.set(callId, name)
-    this.sink.toolCall(brandString<ToolCallId>(callId), name, jsonText(args, '{}'))
+    for (const call of fresh) {
+      this.pending.set(call.callId, call.name)
+      this.sink.toolCall(call.callId, call.name, call.argsJson)
+    }
   }
 
   /** Mirror one finished tool call, synthesizing a start when its beginning was missed. */
   private endTool(callId: string, name: string, result: unknown, isError: boolean): void {
-    if (!this.pending.has(callId)) this.startTool(callId, name, undefined)
+    if (!this.pending.has(callId)) this.startTools([{ callId, name, args: undefined }])
     else this.beginToolBoundary()
     this.pending.delete(callId)
     this.sink.toolResult(brandString<ToolCallId>(callId), jsonText(result, isError ? 'Error: the tool failed.' : 'null'), isError)

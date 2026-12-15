@@ -174,19 +174,27 @@ export interface ResolveBoundAgentOptions {
   readonly maxMode?: boolean
   /** Working directory this step uses. */
   readonly cwd: string | undefined
+  /** Message ids already appended for the current step, excluded from replayed history. */
+  readonly excludeMessageIds?: ReadonlySet<string>
 }
 
 /**
  * Read one Session's messages as a bounded labeling prefix for a recreated agent.
  * @param session - Session whose derived history supplies the summary.
  * @param maxChars - maximum character count of the returned prefix.
- * @returns the labeled prefix, or undefined when the Session has no user or assistant text.
+ * @param excludeMessageIds - optional message ids from the in-flight step to omit.
+ * @returns the labeled prefix, or undefined when the Session has no prior user or assistant text.
  */
-export function buildBootstrapPrefix(session: Session, maxChars: number): string | undefined {
+export function buildBootstrapPrefix(
+  session: Session,
+  maxChars: number,
+  excludeMessageIds?: ReadonlySet<string>,
+): string | undefined {
   if (maxChars <= 0) return undefined
   const lines: string[] = []
   for (const message of session.deriveMessages()) {
     if (message.role !== 'user' && message.role !== 'assistant') continue
+    if (excludeMessageIds?.has(message.id) === true) continue
     const text = message.content
       .flatMap(block => block.type === 'text' ? [block.text] : [])
       .join('\n')
@@ -269,7 +277,7 @@ export class CursorSessionBindings {
           return { handle: resumed, bootstrapPrefix: undefined }
         }
       }
-      return this.createBinding(options, existing !== undefined)
+      return this.createBinding(options)
     })
   }
 
@@ -322,10 +330,7 @@ export class CursorSessionBindings {
   }
 
   /** Create a Cursor agent, persist its binding, and build any replay prefix. */
-  private async createBinding(
-    options: ResolveBoundAgentOptions,
-    rebinding: boolean,
-  ): Promise<CursorBoundAgent> {
+  private async createBinding(options: ResolveBoundAgentOptions): Promise<CursorBoundAgent> {
     const { session, modelId, modelParams, maxMode, cwd } = options
     const apiKey = await resolveCursorApiKey(this.ctx, this.settings.apiKeyEnv)
     const handle = await this.backend.create({
@@ -351,9 +356,14 @@ export class CursorSessionBindings {
       createdAt: now,
       updatedAt: now,
     })
-    const bootstrapPrefix = rebinding
-      ? buildBootstrapPrefix(session, this.settings.bootstrapHistoryMaxChars)
-      : undefined
+    // Replay prior conversation history whenever a brand-new Cursor agent takes
+    // over a session that already has messages (rebind, fork/sidechat/rewind, or
+    // lost binding store), excluding messages appended for the in-flight step.
+    const bootstrapPrefix = buildBootstrapPrefix(
+      session,
+      this.settings.bootstrapHistoryMaxChars,
+      options.excludeMessageIds,
+    )
     return { handle, bootstrapPrefix }
   }
 

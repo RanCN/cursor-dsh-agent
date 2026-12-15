@@ -24,9 +24,20 @@ import type { SessionData, SessionDataCreateOptions } from '@deepseek-ai/dsh-ses
 import { SessionPreparation } from '@deepseek-ai/dsh-session-store'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { CursorLoopAgent, type CursorLoopAgentServices } from './agent.ts'
+import {
+  createCursorFastProjectionDefinition,
+  registerFastCommand,
+  type CursorFastUnitState,
+} from './fast-mode.ts'
 import { inboxProjectionDefinition, type InboxProjectionState } from './inbox.ts'
+import { cursorPlanStateProjectionDefinition, type CursorPlanState } from './plan-mode.ts'
 import { cursorLoopConfigSchema, resolveCursorConfig, type Config, type ResolvedCursorConfig } from './config.ts'
-import { CURSOR_SDK_BACKEND_KEY, OfficialCursorSdkBackend, type CursorSdkBackend } from './cursor-client.ts'
+import {
+  CURSOR_MODEL_PARAM_RESOLVER_KEY,
+  CURSOR_SDK_BACKEND_KEY,
+  OfficialCursorSdkBackend,
+  type CursorSdkBackend,
+} from './cursor-client.ts'
 import { CursorSessionBindings, FileBindingStore, bindingSettingsOf } from './session-binding.ts'
 /* jscpd:ignore-end */
 
@@ -181,6 +192,8 @@ export class CursorAgentLoop extends Service {
   private readonly bindings: CursorSessionBindings
   private modelProjectionHandle!: ProjectionHandle<ModelSelectionProjectionState>
   private inboxProjectionHandle!: ProjectionHandle<InboxProjectionState>
+  private planProjectionHandle!: ProjectionHandle<CursorPlanState>
+  private fastProjectionHandle!: ProjectionHandle<CursorFastUnitState>
 
   /**
    * @param ctx - plugin context.
@@ -207,8 +220,20 @@ export class CursorAgentLoop extends Service {
     ctx.effect(() => () => ownership.dispose(), 'cursorAgentLoop.transactions()')
     await this.bindings.init()
     ctx.effect(() => () => this.bindings.dispose(), 'cursorAgentLoop.bindings()')
+    const supportsFast = (modelId: string): boolean =>
+      ctx.get(CURSOR_MODEL_PARAM_RESOLVER_KEY)?.supportsFast(modelId) === true
     this.modelProjectionHandle = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
     this.inboxProjectionHandle = await ctx.sessionProjections.register(inboxProjectionDefinition)
+    this.planProjectionHandle = await ctx.sessionProjections.register(cursorPlanStateProjectionDefinition)
+    this.fastProjectionHandle = await ctx.sessionProjections.register(createCursorFastProjectionDefinition({
+      defaultModel: this.config.defaultModel,
+      supportsFast,
+    }))
+    registerFastCommand(ctx, {
+      defaultModel: this.config.defaultModel,
+      supportsFast,
+      readState: session => this.fastProjectionHandle.stateOf(session),
+    })
     ctx.effect(() => ctx.agents.setFactory(this.factory), 'cursorAgentLoop.setFactory()')
   }
 
@@ -342,6 +367,8 @@ export class CursorAgentLoop extends Service {
       const projections = {
         modelSelection: this.modelProjectionHandle.readerFor(session),
         inbox: this.inboxProjectionHandle.readerFor(session),
+        planState: this.planProjectionHandle.readerFor(session),
+        fastState: this.fastProjectionHandle.readerFor(session),
       }
       unfollowOwner = ownerCtx.effect(function* () {
         const created = machine = new CursorLoopAgent(

@@ -215,4 +215,26 @@ describe('bootstrap prefix', () => {
   it('returns undefined for an empty history', () => {
     expect(buildBootstrapPrefix(sessionStub(), 100)).toBeUndefined()
   })
+
+  it('excludes in-flight message ids and bootstraps seeded/forked sessions with no prior binding', async () => {
+    process.env.TEST_CURSOR_API_KEY = 'key-123'
+    const prior = createUserMessage({ content: [{ type: 'text', text: 'inherited prompt' }], source: { kind: 'user' } })
+    const current = createUserMessage({ content: [{ type: 'text', text: 'new fork question' }], source: { kind: 'user' } })
+    const history = () => [
+      prior,
+      createAssistantMessage({ content: [{ type: 'text', text: 'inherited answer' }], source: { provider: 'cursor-sdk', model: 'composer-2.5' } }),
+      current,
+    ]
+    const backend = new FakeBackend()
+    const bindings = makeBindings(backend)
+    const bound = await bindings.getOrCreateAgent({
+      session: sessionStub(history),
+      modelId: 'composer-2.5',
+      cwd: '/repo',
+      excludeMessageIds: new Set([current.id]),
+    })
+    expect(bound.bootstrapPrefix).toContain('User: inherited prompt')
+    expect(bound.bootstrapPrefix).toContain('Assistant: inherited answer')
+    expect(bound.bootstrapPrefix).not.toContain('new fork question')
+  })
 })

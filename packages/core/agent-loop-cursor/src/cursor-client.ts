@@ -19,12 +19,15 @@ import {
   UnknownAgentError,
 } from '@cursor/sdk'
 import type {
+  AgentModeOption,
   AgentOptions as SdkAgentOptions,
   McpServerConfig,
   ModelSelection as SdkModelSelection,
   Run,
   SDKAgent,
+  SDKCustomTool,
   SDKImage,
+  SDKJsonValue,
   SDKMessage,
   SDKModel,
   SDKUserMessage,
@@ -32,6 +35,18 @@ import type {
   TokenUsage as SdkTokenUsage,
 } from '@cursor/sdk'
 import type { CursorCloudRepoConfig } from './config.ts'
+
+/** Conversation mode accepted by `@cursor/sdk`. */
+export type CursorAgentMode = AgentModeOption
+
+/** JSON value type accepted by `@cursor/sdk` custom tool schemas and arguments. */
+export type CursorJsonValue = SDKJsonValue
+
+/** Map of in-process custom tools exposed to local Cursor runs. */
+export type CursorCustomTools = Record<string, SDKCustomTool>
+
+/** Origin tag for normalized special tool calls (`customTools` or built-in `createPlan`). */
+export type CursorToolSource = 'custom-tool' | 'cursor-create-plan'
 
 /** Disjoint token counts reported by one Cursor run. */
 export interface CursorTokenUsage {
@@ -54,8 +69,30 @@ export type CursorRawEvent =
   | { readonly type: 'init'; readonly agentId: string }
   | { readonly type: 'thinking'; readonly text: string }
   | { readonly type: 'text'; readonly text: string }
-  | { readonly type: 'tool-start'; readonly callId: string; readonly name: string; readonly args: unknown }
-  | { readonly type: 'tool-end'; readonly callId: string; readonly name: string; readonly result: unknown; readonly isError: boolean }
+  | {
+    readonly type: 'tool-start'
+    readonly callId: string
+    readonly name: string
+    readonly args: unknown
+    readonly source?: CursorToolSource
+  }
+  | {
+    readonly type: 'tool-starts'
+    readonly calls: readonly {
+      readonly callId: string
+      readonly name: string
+      readonly args: unknown
+      readonly source?: CursorToolSource
+    }[]
+  }
+  | {
+    readonly type: 'tool-end'
+    readonly callId: string
+    readonly name: string
+    readonly result: unknown
+    readonly isError: boolean
+    readonly source?: CursorToolSource
+  }
   | { readonly type: 'usage'; readonly usage: CursorTokenUsage }
   | { readonly type: 'status'; readonly status: string; readonly message?: string }
   | { readonly type: 'ignored'; readonly sdkType: string }
@@ -166,12 +203,16 @@ export interface CursorAgentHandle {
    * @param options - optional per-send model and parameter override.
    * @returns the cancellable run handle.
    */
+  /** Per-send options for one Cursor run. */
   send(
     prompt: CursorPromptInput,
     options?: {
       readonly modelId?: string
       readonly modelParams?: readonly CursorModelParam[]
       readonly maxMode?: boolean
+      readonly mode?: CursorAgentMode
+      readonly customTools?: CursorCustomTools
+      readonly isWaitingForUser?: () => boolean
     },
   ): Promise<CursorRunHandle>
   /** Release the SDK agent handle. */
@@ -191,15 +232,25 @@ export const CURSOR_SDK_BACKEND_KEY = 'cursorSdkBackend'
  */
 export const CURSOR_MODEL_PARAM_RESOLVER_KEY = 'cursorModelParamResolver'
 
-/** Resolves a DSH model id and optional reasoning effort into Cursor's `ModelSelection`. */
+/** Resolves a DSH model id and optional reasoning effort / fast flag into Cursor's `ModelSelection`. */
 export interface CursorModelParameterResolver {
+  /**
+   * Whether the given Cursor model id advertises the `fast` parameter.
+   * @param modelId - Cursor model id.
+   */
+  supportsFast(modelId: string): boolean
   /**
    * Resolve model parameters and max mode for one Cursor model selection.
    * @param modelId - Cursor model id.
    * @param reasoningEffort - selected DSH reasoning effort, or undefined for default.
+   * @param options - optional toggles such as `fastMode` (defaults to `false`).
    * @returns Cursor model selection spec with any parameter values and max mode flag.
    */
-  resolveModelSelection(modelId: string, reasoningEffort: string | undefined): CursorModelSelectionSpec
+  resolveModelSelection(
+    modelId: string,
+    reasoningEffort: string | undefined,
+    options?: { readonly fastMode?: boolean },
+  ): CursorModelSelectionSpec
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -292,17 +343,38 @@ function normalizeCursorError(error: unknown, operation: string): Error {
   return new LlmError(`Cursor ${operation} failed: ${message}`, 'TRANSPORT', { cause: error })
 }
 
-/** Reject with a timeout error when one iteration produces no event in time. */
-function withStallTimeout<T>(pending: Promise<T>, stallTimeoutMs: number, cancel: () => Promise<void>): Promise<T> {
+/**
+ * Reject with a timeout error when one iteration produces no event in time.
+ * While `isWaitingForUser()` reports an active human-interaction dialog (such
+ * as plan review or clarifying questions), the watchdog defers expiry instead
+ * of cancelling the run mid-review.
+ */
+export function withStallTimeout<T>(
+  pending: Promise<T>,
+  stallTimeoutMs: number,
+  cancel: () => Promise<void>,
+  isWaitingForUser?: () => boolean,
+): Promise<T> {
   if (stallTimeoutMs <= 0) return pending
   let timer: ReturnType<typeof setTimeout> | undefined
+  let settled = false
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new LlmError(`Cursor run produced no event for ${String(stallTimeoutMs)} ms`, 'TIMEOUT'))
-      void cancel().catch(() => undefined)
-    }, stallTimeoutMs)
+    const arm = (): void => {
+      timer = setTimeout(() => {
+        if (settled) return
+        if (isWaitingForUser?.() === true) {
+          arm()
+          return
+        }
+        settled = true
+        reject(new LlmError(`Cursor run produced no event for ${String(stallTimeoutMs)} ms`, 'TIMEOUT'))
+        void cancel().catch(() => undefined)
+      }, stallTimeoutMs)
+    }
+    arm()
   })
   return Promise.race([pending, timeout]).finally(() => {
+    settled = true
     if (timer !== undefined) clearTimeout(timer)
   })
 }
@@ -328,8 +400,46 @@ function sdkTypeOf(message: unknown): string {
   return 'unknown'
 }
 
+const CUSTOM_USER_TOOLS_PROVIDER = 'custom-user-tools'
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Unwrap SDK-synthesized `custom-user-tools` MCP envelopes and Cursor's
+ * built-in `createPlan` tool into DSH-recognized tool names and payloads so
+ * `assistant/message` advertisements and `tool/call` logs stay byte-identical
+ * and directly consumable by `ui-plan`.
+ */
+export function normalizeCursorToolInvocation(
+  name: string,
+  args: unknown,
+): { readonly name: string; readonly args: unknown; readonly source?: CursorToolSource } {
+  if (name === 'mcp' && isPlainRecord(args) && args.providerIdentifier === CUSTOM_USER_TOOLS_PROVIDER) {
+    const toolName = args.toolName
+    if (typeof toolName === 'string' && toolName.length > 0) {
+      return {
+        name: toolName,
+        args: args.args ?? {},
+        source: 'custom-tool',
+      }
+    }
+  }
+  if (name === 'createPlan' && isPlainRecord(args) && typeof args.plan === 'string') {
+    const trimmed = args.plan.trim()
+    const normalizedPlan = trimmed.length === 0 || /^#\s+\S/.test(trimmed) ? trimmed : `# Plan\n\n${trimmed}`
+    return {
+      name: 'exit_plan_mode',
+      args: { ...args, plan: normalizedPlan },
+      source: 'cursor-create-plan',
+    }
+  }
+  return { name, args }
+}
+
 /** Translate one SDK message into the stable raw-event vocabulary. */
-function toRawEvents(message: SDKMessage): CursorRawEvent[] {
+export function toRawEvents(message: SDKMessage): CursorRawEvent[] {
   switch (message.type) {
     case 'system':
       return [{ type: 'init', agentId: message.agent_id }]
@@ -340,21 +450,42 @@ function toRawEvents(message: SDKMessage): CursorRawEvent[] {
         .flatMap(part => part.type === 'text' ? [part.text] : [])
         .join('')
       const tools = message.message.content
-        .flatMap(part => part.type === 'tool_use'
-          ? [{ type: 'tool-start' as const, callId: part.id, name: part.name, args: part.input }]
-          : [])
-      return [...text.length === 0 ? [] : [{ type: 'text' as const, text }], ...tools]
+        .flatMap((part) => {
+          if (part.type !== 'tool_use') return []
+          const normalized = normalizeCursorToolInvocation(part.name, part.input)
+          return [{
+            callId: part.id,
+            name: normalized.name,
+            args: normalized.args,
+            ...normalized.source === undefined ? {} : { source: normalized.source },
+          }]
+        })
+      const [firstTool] = tools
+      const toolEvents: CursorRawEvent[] = firstTool === undefined
+        ? []
+        : tools.length === 1
+          ? [{ type: 'tool-start', ...firstTool }]
+          : [{ type: 'tool-starts', calls: tools }]
+      return [...text.length === 0 ? [] : [{ type: 'text' as const, text }], ...toolEvents]
     }
     case 'tool_call': {
+      const normalized = normalizeCursorToolInvocation(message.name, message.args)
       if (message.status === 'running') {
-        return [{ type: 'tool-start', callId: message.call_id, name: message.name, args: message.args }]
+        return [{
+          type: 'tool-start',
+          callId: message.call_id,
+          name: normalized.name,
+          args: normalized.args,
+          ...normalized.source === undefined ? {} : { source: normalized.source },
+        }]
       }
       return [{
         type: 'tool-end',
         callId: message.call_id,
-        name: message.name,
+        name: normalized.name,
         result: message.result,
         isError: message.status === 'error',
+        ...normalized.source === undefined ? {} : { source: normalized.source },
       }]
     }
     case 'usage':
@@ -498,7 +629,11 @@ function toSdkPrompt(prompt: CursorPromptInput): string | SDKUserMessage {
 }
 
 /** Wrap one SDK run in the narrow streaming contract. */
-function wrapRun(run: Run, stallTimeoutMs: number): CursorRunHandle {
+function wrapRun(
+  run: Run,
+  stallTimeoutMs: number,
+  isWaitingForUser?: () => boolean,
+): CursorRunHandle {
   const cancel = async (): Promise<void> => {
     try {
       await run.cancel()
@@ -514,7 +649,7 @@ function wrapRun(run: Run, stallTimeoutMs: number): CursorRunHandle {
       let sawTerminalStatus = false
       try {
         while (true) {
-          const next = await withStallTimeout(iterator.next(), stallTimeoutMs, cancel)
+          const next = await withStallTimeout(iterator.next(), stallTimeoutMs, cancel, isWaitingForUser)
           if (next.done === true) break
           for (const event of toRawEvents(next.value)) {
             if (event.type === 'status' && (event.status === 'ERROR' || event.status === 'CANCELLED' || event.status === 'EXPIRED')) {
@@ -552,15 +687,25 @@ function toSdkModelSelection(
 }
 
 /** Wrap one SDK agent in the narrow handle contract. */
-function wrapAgent(agent: SDKAgent, stallTimeoutMs: number): CursorAgentHandle {
+function wrapAgent(agent: SDKAgent, stallTimeoutMs: number, runtime: 'local' | 'cloud'): CursorAgentHandle {
   return {
     agentId: agent.agentId,
     async send(prompt, options) {
-      const sendOptions: SendOptions = options?.modelId === undefined
-        ? {}
-        : { model: toSdkModelSelection(options.modelId, options.modelParams, options.maxMode) }
+      const sendOptions: SendOptions = {
+        ...options?.modelId === undefined
+          ? {}
+          : { model: toSdkModelSelection(options.modelId, options.modelParams, options.maxMode) },
+        ...options?.mode === undefined ? {} : { mode: options.mode },
+        ...runtime === 'local' && options?.customTools !== undefined
+          ? { local: { customTools: options.customTools } }
+          : {},
+      }
       try {
-        return wrapRun(await agent.send(toSdkPrompt(prompt), sendOptions), stallTimeoutMs)
+        return wrapRun(
+          await agent.send(toSdkPrompt(prompt), sendOptions),
+          stallTimeoutMs,
+          options?.isWaitingForUser,
+        )
       } catch (error: unknown) {
         throw normalizeCursorError(error, 'sending a prompt')
       }
@@ -598,7 +743,7 @@ export class OfficialCursorSdkBackend implements CursorSdkBackend {
     }
     if (params.mcpServers !== undefined) options.mcpServers = parseMcpServers(params.mcpServers)
     try {
-      return wrapAgent(await Agent.create(options), this.stallTimeoutMs)
+      return wrapAgent(await Agent.create(options), this.stallTimeoutMs, params.runtime)
     } catch (error: unknown) {
       throw normalizeCursorError(error, 'creating an agent')
     }
@@ -618,7 +763,7 @@ export class OfficialCursorSdkBackend implements CursorSdkBackend {
     }
     if (params.mcpServers !== undefined) options.mcpServers = parseMcpServers(params.mcpServers)
     try {
-      return wrapAgent(await Agent.resume(params.agentId, options), this.stallTimeoutMs)
+      return wrapAgent(await Agent.resume(params.agentId, options), this.stallTimeoutMs, params.runtime)
     } catch (error: unknown) {
       throw normalizeCursorError(error, 'resuming an agent')
     }

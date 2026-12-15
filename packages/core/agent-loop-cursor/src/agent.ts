@@ -39,6 +39,8 @@ import { CursorEventMapper } from './event-mapper.ts'
 import {
   CURSOR_MODEL_PARAM_RESOLVER_KEY,
   type CursorAgentHandle,
+  type CursorAgentMode,
+  type CursorCustomTools,
   type CursorModelParam,
   type CursorModelSelectionSpec,
   type CursorPromptImage,
@@ -48,6 +50,19 @@ import {
 import type { CursorSessionBindings } from './session-binding.ts'
 import { CursorLoopInbox, type InboxProjectionState } from './inbox.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
+import {
+  EXIT_PLAN_MODE_TOOL,
+  PLAN_MODE_PROMPT_HINT,
+  asToolCallId,
+  buildPlanModeCustomTools,
+  createPlanApprovedNotice,
+  createPlanRevisionNotice,
+  extractPlanArg,
+  runPlanReview,
+  type CursorPlanState,
+} from './plan-mode.ts'
+
+import type { CursorFastUnitState } from './fast-mode.ts'
 
 /** Projected facts consumed by this driver; registration stays with the factory. */
 interface LoopProjections {
@@ -55,6 +70,10 @@ interface LoopProjections {
   readonly modelSelection: () => ModelSelectionProjectionState
   /** Current queued and claimed input. */
   readonly inbox: () => InboxProjectionState
+  /** Committed `plan/mode` state folded from the Session log. */
+  readonly planState: () => CursorPlanState
+  /** Committed per-session Fast mode preference folded from `/fast` commands. */
+  readonly fastState: () => CursorFastUnitState
 }
 
 /** Runtime collaborators the agent needs in addition to its loop context. */
@@ -216,7 +235,7 @@ export class CursorLoopAgent implements Agent {
     public readonly id: SessionId,
     public readonly options: AgentOptions,
     public readonly session: Session,
-    projections: LoopProjections,
+    private readonly projections: LoopProjections,
     lastTurn: number,
     private readonly lifetimeSignal: AbortSignal,
     private readonly services: CursorLoopAgentServices,
@@ -446,7 +465,7 @@ export class CursorLoopAgent implements Agent {
           const stepEnd = await this.step(decision)
           if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
         } finally {
-          this.session.append('step/end', { turn, step })
+          this.session.append('step/end', { turn, step: phase.step })
         }
         signal.throwIfAborted()
         if (this.inbox.nextStep.length === 0) {
@@ -514,6 +533,7 @@ export class CursorLoopAgent implements Agent {
   private async acquireHandle(
     modelSpec: CursorModelSelectionSpec,
     cwd: string | undefined,
+    excludeMessageIds?: ReadonlySet<string>,
   ): Promise<{
     readonly handle: CursorAgentHandle
     readonly bootstrapPrefix: string | undefined
@@ -541,6 +561,7 @@ export class CursorLoopAgent implements Agent {
       ...modelSpec.params === undefined ? {} : { modelParams: modelSpec.params },
       ...modelSpec.maxMode === undefined ? {} : { maxMode: modelSpec.maxMode },
       cwd,
+      ...excludeMessageIds === undefined ? {} : { excludeMessageIds },
     })
     const previous = this.activeBinding
     this.activeBinding = {
@@ -564,9 +585,12 @@ export class CursorLoopAgent implements Agent {
   private async step(decision: Extract<PreparedStep, { kind: 'enter' }>): Promise<StepEndReason> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
-    const { turn, step, abort: { signal } } = this.phase
+    const phase = this.phase
+    const { turn, abort: { signal } } = phase
+    let currentStep = phase.step
     signal.throwIfAborted()
 
+    const currentMessageIds = new Set(decision.messages.map(message => message.id))
     for (const message of decision.messages) {
       this.session.append('user/message', message, { surfaceOp: 'append' })
     }
@@ -583,28 +607,87 @@ export class CursorLoopAgent implements Agent {
 
     const cwd = this.services.defaultCwd ?? this.session.header.cwd ?? process.cwd()
     const resolver = this.loopCtx.get(CURSOR_MODEL_PARAM_RESOLVER_KEY)
+    const llm = this.loopCtx.get('llm')
+    if (resolver !== undefined && llm !== undefined && !resolver.supportsFast(decision.selection.model)) {
+      // Ensure dynamic discovery has populated parameter metadata (including
+      // `fast`) before resolving a model absent from the static fallback table.
+      try {
+        await llm.resolveModelInfo(decision.selection.provider, decision.selection.model)
+      } catch {
+        // Fallback resolution below handles unlisted or offline models cleanly.
+      }
+      signal.throwIfAborted()
+    }
+    const fastMode = this.projections.fastState().enabled
     const modelSpec = resolver !== undefined
-      ? resolver.resolveModelSelection(decision.selection.model, decision.selection.reasoningEffort)
+      ? resolver.resolveModelSelection(decision.selection.model, decision.selection.reasoningEffort, { fastMode })
       : defaultModelSpec(decision.selection.model, decision.selection.reasoningEffort)
-    const bound = await this.acquireHandle(modelSpec, cwd)
+    const bound = await this.acquireHandle(modelSpec, cwd, currentMessageIds)
     signal.throwIfAborted()
-    const requestText = bound.bootstrapPrefix === undefined
+    const planActive = this.projections.planState().active
+    const mode: CursorAgentMode = planActive ? 'plan' : 'agent'
+    const baseText = bound.bootstrapPrefix === undefined
       ? payload.text
       : `${bound.bootstrapPrefix}\n\n${payload.text}`
+    const requestText = planActive && this.services.runtime === 'local'
+      ? `${PLAN_MODE_PROMPT_HINT}\n\n${baseText}`
+      : baseText
     const sendInput: CursorPromptInput = payload.images.length > 0
       ? { text: requestText, images: payload.images }
       : requestText
 
+    let interactiveWaitCount = 0
+    const planReviewState = {
+      handledInteractively: false,
+      approved: false,
+      dismissed: false,
+    }
+    let fallbackCreatePlan: { readonly callId: ToolCallId; readonly plan: string } | undefined
+    const loggedExitPlanCallIds = new Set<string>()
+    const customTools: CursorCustomTools | undefined = planActive && this.services.runtime === 'local'
+      ? buildPlanModeCustomTools({
+        ctx: this.loopCtx,
+        agent: this,
+        signal,
+        resolveLoggedCallId: rawCallId =>
+          rawCallId !== undefined && loggedExitPlanCallIds.has(rawCallId) ? asToolCallId(rawCallId) : undefined,
+        onInteractiveWaitStart: () => { interactiveWaitCount += 1 },
+        onInteractiveWaitEnd: () => { interactiveWaitCount = Math.max(0, interactiveWaitCount - 1) },
+        onApproved: () => {
+          planReviewState.handledInteractively = true
+          planReviewState.approved = true
+          this.session.append('plan/mode', { active: false })
+        },
+        onDismissed: () => {
+          planReviewState.handledInteractively = true
+          planReviewState.dismissed = true
+        },
+        onRevise: () => {
+          planReviewState.handledInteractively = true
+        },
+      })
+      : undefined
+
     let live: AssistantStreamAttempt | undefined
     let committedSegments = 0
+    let stepNeedsAdvance = false
+    const advanceStepIfNeeded = (): void => {
+      if (!stepNeedsAdvance) return
+      this.session.append('step/end', { turn, step: currentStep })
+      currentStep += 1
+      phase.step = currentStep
+      this.session.append('step/start', { turn, step: currentStep })
+      stepNeedsAdvance = false
+    }
     const ensureLive = (): AssistantStreamAttempt => {
       if (live === undefined) {
+        advanceStepIfNeeded()
         live = new AssistantStreamAttempt(
           this.session.id,
           ++this.assistantAttemptCounter,
           () => ++this.assistantStreamRevision,
           turn,
-          step,
+          currentStep,
           (frame) => { this.dispatch.emit('agent/assistant-stream', { frame }) },
         )
         live.start()
@@ -623,7 +706,7 @@ export class CursorLoopAgent implements Agent {
       })
       attempt.settle('assistant/message', () => this.session.append('assistant/message', {
         turn,
-        step,
+        step: attempt.step,
         message,
         ...interrupted === true ? { interrupted: true as const } : {},
         ...attempt.usage === undefined ? {} : { usage: attempt.usage },
@@ -634,8 +717,9 @@ export class CursorLoopAgent implements Agent {
 
     const mapper = new CursorEventMapper({
       chunk: (chunk) => {
-        if (live === undefined && chunk.type === 'finish' && chunk.reason.kind === 'stop' && committedSegments > 0) {
-          return
+        if (live === undefined && chunk.type === 'finish') {
+          if (chunk.reason.kind === 'stop' && committedSegments > 0) return
+          if (chunk.reason.kind === 'aborted') return
         }
         ensureLive().push(chunk)
       },
@@ -647,7 +731,8 @@ export class CursorLoopAgent implements Agent {
         live = undefined
       },
       toolCall: (callId: ToolCallId, name: string, argsJson: string) => {
-        this.session.append('tool/call', { turn, step, callId, name, arguments: argsJson })
+        if (name === EXIT_PLAN_MODE_TOOL) loggedExitPlanCallIds.add(callId)
+        this.session.append('tool/call', { turn, step: currentStep, callId, name, arguments: argsJson })
       },
       toolResult: (callId: ToolCallId, output: string, isError: boolean) => {
         const message = createToolResultMessage({
@@ -657,10 +742,11 @@ export class CursorLoopAgent implements Agent {
         })
         this.session.append('tool/result', {
           turn,
-          step,
+          step: currentStep,
           message,
           ...isError ? { error: { name: 'CursorToolError', code: 'TOOL_ERROR', reason: output } } : {},
         }, { surfaceOp: 'append' })
+        if (!mapper.hasPendingTools) stepNeedsAdvance = true
       },
       debug: (message: string) => { this.ctx.logger.debug(`cursor agent loop: ${message}`) },
     })
@@ -678,7 +764,13 @@ export class CursorLoopAgent implements Agent {
     const isAborted = (): boolean => signal.aborted
     let runAcquired = false
     try {
-      run = await bound.handle.send(sendInput, this.selectionOverrides(modelSpec, bound.hadCustomParams))
+      run = await bound.handle.send(sendInput, {
+        ...this.selectionOverrides(modelSpec, bound.hadCustomParams),
+        mode,
+        ...customTools === undefined
+          ? {}
+          : { customTools, isWaitingForUser: () => interactiveWaitCount > 0 },
+      })
       runAcquired = true
       if (isAborted()) {
         onAbort()
@@ -686,13 +778,31 @@ export class CursorLoopAgent implements Agent {
       }
       for await (const event of run.stream()) {
         if (isAborted()) break
+        if (planActive && !planReviewState.handledInteractively) {
+          if (event.type === 'tool-start' && event.source === 'cursor-create-plan') {
+            const extracted = extractPlanArg(event.args)
+            if (extracted !== undefined) {
+              fallbackCreatePlan = { callId: asToolCallId(event.callId), plan: extracted }
+            }
+          } else if (event.type === 'tool-starts') {
+            for (const call of event.calls) {
+              if (call.source !== 'cursor-create-plan') continue
+              const extracted = extractPlanArg(call.args)
+              if (extracted !== undefined) {
+                fallbackCreatePlan = { callId: asToolCallId(call.callId), plan: extracted }
+              }
+            }
+          }
+        }
         mapper.handle(event)
       }
       if (isAborted()) mapper.abort({ message: 'the run was cancelled', code: 'ABORTED' })
       else mapper.succeed()
     } catch (error: unknown) {
       if (isAborted()) {
-        if (live !== undefined) mapper.abort({ message: 'the run was cancelled', code: 'ABORTED' })
+        // Always settle pending mirrored tool calls even when `live` was already
+        // committed before the tool started; otherwise `step/end` leaves open tools.
+        mapper.abort({ message: 'the run was cancelled', code: 'ABORTED' })
       } else if (runAcquired) {
         mapper.fail(failureOf(error))
       } else {
@@ -711,7 +821,7 @@ export class CursorLoopAgent implements Agent {
         } else {
           abortedLive.settle('assistant/attempt', () => this.session.append('assistant/attempt', {
             turn,
-            step,
+            step: abortedLive.step,
             stream: abortedLive.stream,
           }).seq)
         }
@@ -719,7 +829,34 @@ export class CursorLoopAgent implements Agent {
       throw signal.reason
     }
 
-    if (live === undefined && committedSegments > 0) return { kind: 'completed' }
+    const settlePlanTransition = async (): Promise<void> => {
+      if (planReviewState.approved) {
+        this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createPlanApprovedNotice()])
+        return
+      }
+      if (!planActive || planReviewState.handledInteractively || planReviewState.dismissed || fallbackCreatePlan === undefined) {
+        return
+      }
+      const outcome = await runPlanReview({
+        ctx: this.loopCtx,
+        agent: this,
+        plan: fallbackCreatePlan.plan,
+        callId: fallbackCreatePlan.callId,
+        signal,
+      })
+      signal.throwIfAborted()
+      if (outcome.kind === 'approved') {
+        this.session.append('plan/mode', { active: false })
+        this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createPlanApprovedNotice()])
+      } else if (outcome.kind === 'revise') {
+        this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createPlanRevisionNotice(outcome.feedback)])
+      }
+    }
+
+    if (live === undefined && committedSegments > 0) {
+      await settlePlanTransition()
+      return { kind: 'completed' }
+    }
     const activeLive = live ?? (() => {
       const created = ensureLive()
       created.push({ type: 'finish', reason: { kind: 'stop' } })
@@ -729,7 +866,7 @@ export class CursorLoopAgent implements Agent {
     if (finish.kind === 'error') {
       activeLive.settle('assistant/attempt', () => this.session.append('assistant/attempt', {
         turn,
-        step,
+        step: activeLive.step,
         stream: activeLive.stream,
       }).seq)
       throw LlmError.fromFailure(finish.failure)
@@ -737,6 +874,7 @@ export class CursorLoopAgent implements Agent {
 
     commitSegment(activeLive)
     if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
+    await settlePlanTransition()
     return { kind: 'completed' }
   }
 

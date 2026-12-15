@@ -72,6 +72,15 @@
       "path": "../../attachment/attachment"
     },
     {
+      "path": "../../interaction/commands"
+    },
+    {
+      "path": "../../interaction/user-questions"
+    },
+    {
+      "path": "../../plan/plan-mode"
+    },
+    {
       "path": "../../typert/protocol"
     }
   ]

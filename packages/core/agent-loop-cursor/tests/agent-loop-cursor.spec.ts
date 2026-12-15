@@ -7,7 +7,9 @@ import AgentRegistry, { type Agent, type AssistantStreamFrame } from '@deepseek-
 import { AttachmentId, type FileAttachmentRef, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import LlmRuntime, { createUserMessage, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import { KNOWN_SESSION_EVENT_TYPES, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionFormatEvent, SessionFormatHeader } from '@deepseek-ai/dsh-session-format'
+import { restoreReleasedV4Artifact } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
@@ -30,6 +32,7 @@ const SESSION_ID = brandString<SessionId>('session-1')
 interface Script {
   readonly events: CursorRawEvent[]
   readonly hold?: Promise<void>
+  readonly throwOnHold?: Error
   readonly sendGate?: Promise<void>
 }
 
@@ -64,6 +67,7 @@ class ScriptedBackend implements CursorSdkBackend {
           stream: async function* () {
             for (const event of script.events) yield event
             if (script.hold !== undefined) await script.hold
+            if (script.throwOnHold !== undefined) throw script.throwOnHold
           },
           cancel: async () => {
             this.cancelled += 1
@@ -133,6 +137,28 @@ function eventOf<T extends SessionEvent['type']>(events: readonly SessionEvent[]
   return events.filter((event): event is Extract<SessionEvent, { type: T }> => event.type === type)
 }
 
+async function assertValidV4Log(session: Session): Promise<readonly SessionEvent[]> {
+  const events = await session.readEvents()
+  const header = session.header
+  const serializedHeader = JSON.parse(JSON.stringify({
+    version: 4,
+    id: header.id,
+    createdAt: header.createdAt,
+    isSeeded: header.isSeeded,
+    delegationDepth: header.delegationDepth ?? 0,
+    ...header.cwd === undefined ? {} : { cwd: header.cwd },
+    ...header.parentSession === undefined ? {} : { parentSession: header.parentSession },
+    ...header.origin === undefined ? {} : { origin: header.origin },
+    ...header.agentPreset === undefined ? {} : { agentPreset: header.agentPreset },
+  })) as SessionFormatHeader
+  const serializedEvents = JSON.parse(JSON.stringify(events)) as SessionFormatEvent[]
+  restoreReleasedV4Artifact(
+    { header: serializedHeader, inheritedEventCount: 0, events: serializedEvents },
+    KNOWN_SESSION_EVENT_TYPES,
+  )
+  return events
+}
+
 beforeEach(() => { process.env[ENV] = 'test-cursor-key' })
 afterEach(() => { Reflect.deleteProperty(process.env, ENV) })
 
@@ -197,9 +223,13 @@ describe('cursor agent loop', () => {
     send(agent, 'read it')
     await idle
 
-    const events = await agent.session.readEvents()
+    const events = await assertValidV4Log(agent.session)
     const call = eventOf(events, 'tool/call')[0]
     const result = eventOf(events, 'tool/result')[0]
+    const assistantMessages = eventOf(events, 'assistant/message')
+    expect(assistantMessages[0]?.data.message.content).toEqual([
+      { type: 'tool-call', id: 'call-1', name: 'read', arguments: '{"path":"a.ts"}' },
+    ])
     expect(call?.data).toMatchObject({ callId: 'call-1', name: 'read', arguments: '{"path":"a.ts"}' })
     expect(result?.data.message.isError).toBe(false)
     expect(types(events).indexOf('tool/call')).toBeLessThan(types(events).indexOf('tool/result'))
@@ -419,13 +449,123 @@ describe('cursor agent loop', () => {
     send(agent, 'inspect x.ts')
     await idle
 
-    const events = (await agent.session.readEvents()).filter(event =>
+    const allEvents = await assertValidV4Log(agent.session)
+    const events = allEvents.filter(event =>
       event.type === 'assistant/message' || event.type === 'tool/call' || event.type === 'tool/result',
     )
     expect(types(events)).toEqual(['assistant/message', 'tool/call', 'tool/result', 'assistant/message'])
     const messages = eventOf(events, 'assistant/message')
-    expect(messages[0]?.data.message.content).toEqual([{ type: 'text', text: 'Checking file' }])
+    expect(messages[0]?.data.step).toBe(1)
+    expect(messages[0]?.data.message.content).toEqual([
+      { type: 'text', text: 'Checking file' },
+      { type: 'tool-call', id: 'call-seq', name: 'Read', arguments: '{"path":"x.ts"}' },
+    ])
+    expect(messages[1]?.data.step).toBe(2)
     expect(messages[1]?.data.message.content).toEqual([{ type: 'text', text: 'All done' }])
+    expect(eventOf(allEvents, 'step/start').map(e => e.data.step)).toEqual([1, 2])
+    expect(eventOf(allEvents, 'step/end').map(e => e.data.step)).toEqual([1, 2])
+    await ctx.fiber.dispose()
+  })
+
+  it('produces V4-valid logs across multi-round, parallel, and textless tool calls', async () => {
+    const backend = new ScriptedBackend()
+    backend.scripts.push({
+      events: [
+        { type: 'thinking', text: 'inspecting repo' },
+        { type: 'tool-start', callId: 'c1', name: 'read', args: { path: 'a.ts' } },
+        { type: 'tool-end', callId: 'c1', name: 'read', result: 'ok', isError: false },
+        // Overlapping parallel tool calls (second arrives before first completes).
+        { type: 'text', text: 'Running two checks' },
+        { type: 'tool-start', callId: 'c2', name: 'shell', args: { cmd: 'ls' } },
+        { type: 'tool-start', callId: 'c3', name: 'read', args: { path: 'b.ts' } },
+        { type: 'tool-end', callId: 'c3', name: 'read', result: 'b', isError: false },
+        { type: 'tool-end', callId: 'c2', name: 'shell', result: 'files', isError: false },
+        // Immediate batched tool-starts with no preceding text.
+        {
+          type: 'tool-starts',
+          calls: [
+            { callId: 'c4', name: 'grep', args: { pattern: 'foo' } },
+            { callId: 'c5', name: 'read', args: { path: 'c.ts' } },
+          ],
+        },
+        { type: 'tool-end', callId: 'c4', name: 'grep', result: [], isError: false },
+        { type: 'tool-end', callId: 'c5', name: 'read', result: 'c', isError: false },
+        { type: 'text', text: 'Finished all checks' },
+      ],
+    })
+    const ctx = await harness(backend)
+    const agent = await createAgent(ctx)
+    const idle = waitForIdle(ctx, agent)
+    send(agent, 'check everything')
+    await idle
+
+    const events = await assertValidV4Log(agent.session)
+    expect(eventOf(events, 'step/start').map(e => e.data.step)).toEqual([1, 2, 3, 4])
+    expect(eventOf(events, 'step/end').map(e => e.data.step)).toEqual([1, 2, 3, 4])
+    expect(eventOf(events, 'tool/call')).toHaveLength(5)
+    expect(eventOf(events, 'tool/result')).toHaveLength(5)
+    const finalMessage = eventOf(events, 'assistant/message').at(-1)
+    expect(finalMessage?.data.step).toBe(4)
+    expect(finalMessage?.data.message.content).toEqual([{ type: 'text', text: 'Finished all checks' }])
+    await ctx.fiber.dispose()
+  })
+
+  it('settles pending tools and keeps V4 log valid when aborted with a thrown stream error mid-tool', async () => {
+    const backend = new ScriptedBackend()
+    const hold = Promise.withResolvers<undefined>()
+    backend.scripts.push({
+      events: [
+        { type: 'text', text: 'Starting shell' },
+        { type: 'tool-start', callId: 'c-abort', name: 'shell', args: { cmd: 'sleep 99' } },
+      ],
+      hold: hold.promise,
+      throwOnHold: new Error('stream aborted by remote'),
+    })
+    const ctx = await harness(backend)
+    const agent = await createAgent(ctx)
+    const idle = waitForIdle(ctx, agent)
+    send(agent, 'run slow command')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    agent.cancel({ kind: 'user' })
+    hold.resolve(undefined)
+    await idle
+
+    const events = await assertValidV4Log(agent.session)
+    const results = eventOf(events, 'tool/result')
+    expect(results).toHaveLength(1)
+    expect(results[0]?.data.message.toolCallId).toBe('c-abort')
+    expect(results[0]?.data.message.isError).toBe(true)
+    expect(eventOf(events, 'turn/end').at(-1)?.data.reason).toEqual({
+      kind: 'aborted',
+      reason: { kind: 'user' },
+    })
+    await ctx.fiber.dispose()
+  })
+
+  it('does not duplicate the current user message in bootstrapPrefix when recreating on model switch', async () => {
+    const backend = new ScriptedBackend()
+    backend.scripts.push({ events: [{ type: 'text', text: 'first reply' }] })
+    backend.scripts.push({ events: [{ type: 'text', text: 'second reply' }] })
+    const ctx = await harness(backend, { modelSwitchPolicy: 'recreate' })
+    const agent = await createAgent(ctx)
+
+    const first = waitForIdle(ctx, agent)
+    send(agent, 'turn one prompt')
+    await first
+
+    agent.model.select({ provider: 'cursor-sdk', model: 'gpt-5' })
+    const second = waitForIdle(ctx, agent)
+    send(agent, 'turn two prompt')
+    await second
+
+    const secondPrompt = backend.prompts[1]
+    expect(typeof secondPrompt).toBe('string')
+    if (typeof secondPrompt === 'string') {
+      expect(secondPrompt).toContain('User: turn one prompt')
+      expect(secondPrompt).toContain('Assistant: first reply')
+      expect(secondPrompt.split('turn two prompt')).toHaveLength(2)
+    }
+    await assertValidV4Log(agent.session)
     await ctx.fiber.dispose()
   })
 
@@ -552,14 +692,17 @@ describe('cursor agent loop', () => {
     expect(backend.sendOptions[0]).toEqual({
       modelId: 'composer-next',
       modelParams: [{ id: 'reasoning', value: 'low' }],
+      mode: 'agent',
     })
     expect(backend.sendOptions[1]).toEqual({
       modelId: 'composer-next',
       modelParams: [{ id: 'reasoning', value: 'max' }],
       maxMode: true,
+      mode: 'agent',
     })
     expect(backend.sendOptions[2]).toEqual({
       modelId: 'composer-next',
+      mode: 'agent',
     })
 
     const headers = eventOf(await agent.session.readEvents(), 'request/header')

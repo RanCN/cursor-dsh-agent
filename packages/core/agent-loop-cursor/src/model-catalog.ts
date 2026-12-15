@@ -90,7 +90,7 @@ const KNOWN_EFFORT_LABELS: Readonly<Record<string, string>> = {
 type SdkModelVariant = NonNullable<SDKModel['variants']>[number]
 type SdkModelParameter = NonNullable<SDKModel['parameters']>[number]
 
-/** Resolved internal catalog entry carrying display, reasoning, and variant metadata. */
+/** Resolved internal catalog entry carrying display, reasoning, fast, and variant metadata. */
 interface ResolvedCatalogModel {
   readonly id: string
   readonly name: string
@@ -98,6 +98,7 @@ interface ResolvedCatalogModel {
   readonly contextWindow: number
   readonly reasoningParamId?: string
   readonly reasoning?: LlmModelReasoningInfo
+  readonly supportsFast: boolean
   readonly variants?: readonly SdkModelVariant[]
 }
 
@@ -147,7 +148,36 @@ function fromStaticEntry(entry: CursorModelCatalogEntry): ResolvedCatalogModel {
     contextWindow: entry.contextWindow ?? UNLISTED_CONTEXT_WINDOW,
     ...reasoningParamId === undefined ? {} : { reasoningParamId },
     ...reasoning === undefined ? {} : { reasoning },
+    supportsFast: entry.supportsFast === true,
   }
+}
+
+/** Detect whether an SDK model advertises Cursor's boolean `fast` parameter (`"true"` and `"false"`). */
+function detectSupportsFast(
+  item: SDKModel,
+  staticEntry: ResolvedCatalogModel | undefined,
+): boolean {
+  const fastParam = item.parameters?.find(param => param.id === 'fast')
+  if (fastParam !== undefined) {
+    const values = new Set(fastParam.values.map(choice => choice.value))
+    return values.has('true') && values.has('false')
+  }
+  if (item.variants !== undefined && item.variants.length > 0) {
+    let sawTrue = false
+    let sawFalse = false
+    for (const variant of item.variants) {
+      for (const param of variant.params) {
+        if (param.id !== 'fast') continue
+        if (param.value === 'true') sawTrue = true
+        else if (param.value === 'false') sawFalse = true
+      }
+    }
+    if (sawTrue && sawFalse) return true
+    if (sawTrue || sawFalse) return false
+  }
+  return item.parameters === undefined && item.variants === undefined
+    ? staticEntry?.supportsFast === true
+    : false
 }
 
 /** Pick the preferred variant matching one `(paramId, value)` pair, favoring non-max mode. */
@@ -316,15 +346,43 @@ class CursorModelCatalogAdapter extends LlmAdapter implements CursorModelParamet
     }
   }
 
-  resolveModelSelection(modelId: string, reasoningEffort: string | undefined): CursorModelSelectionSpec {
-    if (reasoningEffort === undefined) return { id: modelId }
+  /** Kick off background discovery so `supportsFast` and model variants are warm early. */
+  prefetch(): void {
+    if (!this.settings.dynamicDiscovery) return
+    void this.resolveCatalogEntries().catch(() => undefined)
+  }
+
+  supportsFast(modelId: string): boolean {
     const entry = this.dynamicById.get(modelId) ?? this.staticById.get(modelId)
+    return entry?.supportsFast === true
+  }
+
+  resolveModelSelection(
+    modelId: string,
+    reasoningEffort: string | undefined,
+    options?: { readonly fastMode?: boolean },
+  ): CursorModelSelectionSpec {
+    const entry = this.dynamicById.get(modelId) ?? this.staticById.get(modelId)
+    const supportsFast = entry?.supportsFast === true
+    const desiredFast = supportsFast ? (options?.fastMode === true ? 'true' : 'false') : undefined
+    if (reasoningEffort === undefined && desiredFast === undefined) return { id: modelId }
     const paramId = entry?.reasoningParamId ?? 'effort'
     const variants = entry?.variants
     if (variants !== undefined && variants.length > 0) {
-      const matching = variants.filter(variant =>
-        variant.params.some(param => param.id === paramId && param.value === reasoningEffort),
-      )
+      const defaultVariant = variants.find(variant => variant.isDefault === true)
+      const targetReasoning = reasoningEffort
+        ?? defaultVariant?.params.find(param => param.id === paramId)?.value
+      const matching = variants.filter((variant) => {
+        if (desiredFast !== undefined
+          && !variant.params.some(param => param.id === 'fast' && param.value === desiredFast)) {
+          return false
+        }
+        if (targetReasoning !== undefined
+          && !variant.params.some(param => param.id === paramId && param.value === targetReasoning)) {
+          return false
+        }
+        return true
+      })
       if (matching.length > 0) {
         const chosen = matching.find(variant => variant.isMaxMode !== true) ?? matching[0]
         const allRequireMax = matching.every(variant => variant.isMaxMode === true)
@@ -337,21 +395,21 @@ class CursorModelCatalogAdapter extends LlmAdapter implements CursorModelParamet
           }
         }
       }
-      const defaultVariant = variants.find(variant => variant.isDefault === true)
       if (defaultVariant !== undefined) {
-        const others: CursorModelParam[] = defaultVariant.params
-          .filter(param => param.id !== paramId)
+        const params: CursorModelParam[] = defaultVariant.params
+          .filter(param =>
+            (reasoningEffort === undefined || param.id !== paramId)
+            && (desiredFast === undefined || param.id !== 'fast'))
           .map(param => ({ id: param.id, value: param.value }))
-        return {
-          id: modelId,
-          params: [...others, { id: paramId, value: reasoningEffort }],
-        }
+        if (reasoningEffort !== undefined) params.push({ id: paramId, value: reasoningEffort })
+        if (desiredFast !== undefined) params.push({ id: 'fast', value: desiredFast })
+        return { id: modelId, params }
       }
     }
-    return {
-      id: modelId,
-      params: [{ id: paramId, value: reasoningEffort }],
-    }
+    const params: CursorModelParam[] = []
+    if (reasoningEffort !== undefined) params.push({ id: paramId, value: reasoningEffort })
+    if (desiredFast !== undefined) params.push({ id: 'fast', value: desiredFast })
+    return { id: modelId, params }
   }
 
   stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -413,6 +471,7 @@ class CursorModelCatalogAdapter extends LlmAdapter implements CursorModelParamet
       contextWindow,
       ...reasoningInfo.reasoningParamId === undefined ? {} : { reasoningParamId: reasoningInfo.reasoningParamId },
       ...reasoningInfo.reasoning === undefined ? {} : { reasoning: reasoningInfo.reasoning },
+      supportsFast: detectSupportsFast(item, staticEntry),
       ...item.variants === undefined ? {} : { variants: item.variants },
     }
   }
@@ -436,4 +495,5 @@ export function apply(ctx: Context, config: ModelCatalogSettings): void {
     () => ctx.llm.registerAdapter([config.provider], adapter),
     'llmCursorCatalog.register()',
   )
+  adapter.prefetch()
 }

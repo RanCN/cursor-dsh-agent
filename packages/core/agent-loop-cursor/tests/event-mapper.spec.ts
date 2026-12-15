@@ -73,6 +73,65 @@ describe('CursorEventMapper', () => {
     expect(end?.type === 'block-end' ? blockText(end.block) : undefined).toBe('工作区根目录')
   })
 
+  it('EM-03c preserves repeated short incremental tokens matching the opening character (e.g. backticks and asterisks)', () => {
+    const { mapper, captured } = harness()
+    for (const token of ['`', 'dsh', '`', ' and ', '`', 'cursor-web', '`']) {
+      mapper.handle({ type: 'text', text: token })
+    }
+    mapper.succeed()
+    const end = captured.chunks.find(chunk => chunk.type === 'block-end')
+    expect(end?.type === 'block-end' ? blockText(end.block) : undefined).toBe('`dsh` and `cursor-web`')
+
+    const bold = harness()
+    for (const token of ['*', '*', 'bold', '*', '*']) {
+      bold.mapper.handle({ type: 'text', text: token })
+    }
+    bold.mapper.succeed()
+    const boldEnd = bold.captured.chunks.find(chunk => chunk.type === 'block-end')
+    expect(boldEnd?.type === 'block-end' ? blockText(boldEnd.block) : undefined).toBe('**bold**')
+  })
+
+  it('EM-03d ignores exact replays after entering cumulative snapshot mode', () => {
+    const { mapper, captured } = harness()
+    mapper.handle({ type: 'text', text: 'Hel' })
+    mapper.handle({ type: 'text', text: 'Hello' })
+    mapper.handle({ type: 'text', text: 'Hello' })
+    mapper.handle({ type: 'text', text: 'Hello!' })
+    mapper.succeed()
+    const end = captured.chunks.find(chunk => chunk.type === 'block-end')
+    expect(end?.type === 'block-end' ? blockText(end.block) : undefined).toBe('Hello!')
+  })
+
+  it('EM-04c advertises batched tool-starts as tool-call blocks before beforeToolCall and toolCall', () => {
+    const order: string[] = []
+    const toolBlocks: ContentBlock[] = []
+    const mapper = new CursorEventMapper({
+      chunk: (chunk) => {
+        order.push(`chunk:${chunk.type}`)
+        if (chunk.type === 'block-end' && chunk.block.type === 'tool-call') toolBlocks.push(chunk.block)
+      },
+      beforeToolCall: () => { order.push('beforeToolCall') },
+      toolCall: (id) => { order.push(`toolCall:${id}`) },
+      toolResult: () => undefined,
+      debug: () => undefined,
+    })
+    mapper.handle({
+      type: 'tool-starts',
+      calls: [
+        { callId: 'c-a', name: 'read', args: { path: 'a.ts' } },
+        { callId: 'c-b', name: 'grep', args: { q: 'x' } },
+      ],
+    })
+    expect(toolBlocks).toEqual([
+      { type: 'tool-call', id: 'c-a', name: 'read', arguments: '{"path":"a.ts"}' },
+      { type: 'tool-call', id: 'c-b', name: 'grep', arguments: '{"q":"x"}' },
+    ])
+    const flushIndex = order.indexOf('beforeToolCall')
+    expect(flushIndex).toBeGreaterThan(-1)
+    expect(order.indexOf('toolCall:c-a')).toBeGreaterThan(flushIndex)
+    expect(order.indexOf('toolCall:c-b')).toBeGreaterThan(flushIndex)
+  })
+
   it('EM-04 mirrors a complete tool lifecycle', () => {
     const { mapper, captured } = harness()
     mapper.handle({ type: 'tool-start', callId: 'c1', name: 'read', args: { path: 'a.ts' } })
