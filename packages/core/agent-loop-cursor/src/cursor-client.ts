@@ -5,6 +5,8 @@
  * @module @deepseek-ai/dsh-agent-loop-cursor/cursor-client
  */
 
+import { readFile } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, normalizeApiKey, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import { HarnessError, LlmError } from '@deepseek-ai/dsh-llm'
@@ -517,6 +519,131 @@ export async function listCursorModels(apiKey: string): Promise<readonly SDKMode
 }
 
 const VALID_MCP_SKILLS_MODES: ReadonlySet<string> = new Set(['approve', 'auto', 'disabled'])
+const MCP_ENV_PATTERN = /\$\{(?:env:([A-Za-z_][A-Za-z0-9_]*)|([^:}]+)(?::-([^}]*))?)\}/g
+
+/** Expand Cursor `mcp.json` `${env:NAME}`, `${NAME}`, and `${NAME:-default}` placeholders. */
+function expandMcpEnvString(value: string, env: Readonly<Record<string, string | undefined>>): string {
+  return value.replace(
+    MCP_ENV_PATTERN,
+    (match, envName: string | undefined, bareName: string | undefined, fallback: string | undefined) => {
+      if (envName !== undefined) {
+        const resolved = env[envName]
+        return resolved ?? match
+      }
+      if (bareName === undefined) return match
+      const resolved = env[bareName]
+      if (resolved !== undefined) return resolved
+      return fallback ?? match
+    },
+  )
+}
+
+/**
+ * Anchor an omitted or relative stdio `cwd` against `projectCwd`.
+ * Returns `undefined` when `rawCwd` is already absolute or home-relative so
+ * `@cursor/sdk`'s native project loader handles the server unchanged.
+ */
+function anchorProjectStdioCwd(rawCwd: string | undefined, projectCwd: string): string | undefined {
+  if (rawCwd === undefined || rawCwd.trim() === '') return projectCwd
+  if (rawCwd === '~' || rawCwd.startsWith('~/') || isAbsolute(rawCwd)) return undefined
+  return resolve(projectCwd, rawCwd)
+}
+
+/** Read and JSON-parse `<projectCwd>/.cursor/mcp.json`, returning `undefined` when absent or malformed. */
+async function readProjectMcpFile(projectCwd: string): Promise<unknown> {
+  const configPath = join(projectCwd, '.cursor', 'mcp.json')
+  try {
+    const raw = await readFile(configPath, 'utf8')
+    const parsed: unknown = JSON.parse(raw)
+    return parsed
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Read `<projectCwd>/.cursor/mcp.json` and return stdio servers whose `cwd` is
+ * omitted or relative, anchored to `projectCwd`. `@cursor/sdk` otherwise spawns
+ * stdio servers with `cwd: undefined`, inheriting the DSH host's `process.cwd()`.
+ *
+ * @param projectCwd - session working directory containing `.cursor/mcp.json`.
+ * @param env - environment map for `${env:VAR}` placeholder expansion (defaults to `process.env`).
+ * @returns anchored stdio MCP server definitions keyed by server name.
+ */
+export async function loadProjectStdioMcpServers(
+  projectCwd: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<Record<string, McpServerConfig>> {
+  const parsed = await readProjectMcpFile(projectCwd)
+  if (!isPlainRecord(parsed)) return {}
+  const rawServers = parsed.mcpServers
+  if (!isPlainRecord(rawServers)) return {}
+
+  const servers: Record<string, McpServerConfig> = {}
+  for (const [name, entry] of Object.entries(rawServers)) {
+    if (!isPlainRecord(entry)) continue
+    if (typeof entry.command !== 'string') continue
+    if (entry.type !== undefined && entry.type !== 'stdio') continue
+    if (typeof entry.envFile === 'string') continue
+
+    const rawCwd = typeof entry.cwd === 'string' ? expandMcpEnvString(entry.cwd, env) : undefined
+    const anchoredCwd = anchorProjectStdioCwd(rawCwd, projectCwd)
+    if (anchoredCwd === undefined) continue
+
+    const server: McpServerConfig = {
+      type: 'stdio',
+      command: expandMcpEnvString(entry.command, env),
+      cwd: anchoredCwd,
+      ...mcpSkillsField(entry),
+    }
+    const rawArgs = stringArrayField(entry, 'args').args
+    if (rawArgs !== undefined) {
+      server.args = rawArgs.map(arg => expandMcpEnvString(arg, env))
+    }
+    const rawEnv = namedStringRecordField(entry, 'env')
+    if (rawEnv !== undefined) {
+      server.env = Object.fromEntries(Object.entries(rawEnv).map(([k, v]) => [k, expandMcpEnvString(v, env)]))
+    }
+    servers[name] = server
+  }
+  return servers
+}
+
+/** Input slice needed to resolve effective SDK `mcpServers` for create/resume. */
+export interface ResolveSdkMcpServersInput {
+  readonly runtime: 'local' | 'cloud'
+  readonly settingSources: readonly ('project' | 'user')[]
+  readonly cwd?: string
+  readonly mcpServers?: Record<string, unknown>
+}
+
+/**
+ * Combine configured inline `mcpServers` with project `.cursor/mcp.json` stdio
+ * servers whose working directory needs anchoring to `params.cwd`.
+ *
+ * @param params - runtime, settingSources, session cwd, and explicit inline MCP servers.
+ * @param hostCwd - host process working directory (defaults to `process.cwd()`).
+ * @param env - environment map for placeholder expansion (defaults to `process.env`).
+ * @returns merged SDK MCP servers, or `undefined` when none apply.
+ */
+export async function resolveSdkMcpServers(
+  params: ResolveSdkMcpServersInput,
+  hostCwd: string = process.cwd(),
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<Record<string, McpServerConfig> | undefined> {
+  const explicit = params.mcpServers === undefined ? undefined : parseMcpServers(params.mcpServers)
+  let project: Record<string, McpServerConfig> = {}
+  if (
+    params.runtime !== 'cloud'
+    && params.settingSources.includes('project')
+    && params.cwd !== undefined
+    && resolve(params.cwd) !== resolve(hostCwd)
+  ) {
+    project = await loadProjectStdioMcpServers(params.cwd, env)
+  }
+  const merged = explicit === undefined ? project : { ...project, ...explicit }
+  return Object.keys(merged).length === 0 ? undefined : merged
+}
 
 /** Read an optional `skills` mode from a configured MCP server entry. */
 function mcpSkillsField(value: object): { skills?: McpSkillsMode } {
@@ -741,7 +868,8 @@ export class OfficialCursorSdkBackend implements CursorSdkBackend {
         ...params.cwd === undefined ? {} : { cwd: params.cwd },
       }
     }
-    if (params.mcpServers !== undefined) options.mcpServers = parseMcpServers(params.mcpServers)
+    const mcpServers = await resolveSdkMcpServers(params)
+    if (mcpServers !== undefined) options.mcpServers = mcpServers
     try {
       return wrapAgent(await Agent.create(options), this.stallTimeoutMs, params.runtime)
     } catch (error: unknown) {
@@ -761,7 +889,8 @@ export class OfficialCursorSdkBackend implements CursorSdkBackend {
         ...params.cwd === undefined ? {} : { cwd: params.cwd },
       }
     }
-    if (params.mcpServers !== undefined) options.mcpServers = parseMcpServers(params.mcpServers)
+    const mcpServers = await resolveSdkMcpServers(params)
+    if (mcpServers !== undefined) options.mcpServers = mcpServers
     try {
       return wrapAgent(await Agent.resume(params.agentId, options), this.stallTimeoutMs, params.runtime)
     } catch (error: unknown) {

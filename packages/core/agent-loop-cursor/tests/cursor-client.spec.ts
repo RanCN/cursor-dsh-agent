@@ -1,7 +1,15 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { parseMcpServers, resolveCursorApiKey } from '../src/cursor-client.ts'
+import {
+  loadProjectStdioMcpServers,
+  parseMcpServers,
+  resolveCursorApiKey,
+  resolveSdkMcpServers,
+} from '../src/cursor-client.ts'
 import { cursorLoopConfigSchema, resolveCursorConfig, type Config } from '../src/config.ts'
 
 const ENV = 'TEST_CURSOR_API_KEY'
@@ -118,5 +126,140 @@ describe('parseMcpServers', () => {
   it('rejects malformed server entries', () => {
     expect(() => parseMcpServers({ bad: 'not-an-object' })).toThrow(/must be an object/)
     expect(() => parseMcpServers({ empty: {} })).toThrow(/must declare a command or a url/)
+  })
+})
+
+describe('project .cursor/mcp.json stdio cwd anchoring', () => {
+  const tempDirs: string[] = []
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  function makeProject(mcpConfig?: unknown): string {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-cursor-mcp-'))
+    tempDirs.push(dir)
+    if (mcpConfig !== undefined) {
+      mkdirSync(join(dir, '.cursor'), { recursive: true })
+      const content = typeof mcpConfig === 'string' ? mcpConfig : JSON.stringify(mcpConfig)
+      writeFileSync(join(dir, '.cursor', 'mcp.json'), content, 'utf8')
+    }
+    return dir
+  }
+
+  it('anchors omitted and relative stdio cwd to projectCwd while skipping absolute, remote, and envFile entries', async () => {
+    const project = makeProject({
+      mcpServers: {
+        'tao-tie-review': {
+          command: 'uv',
+          args: ['run', '--directory', 'services/tao-tie/backend', 'python', '-m', 'mcp'],
+          env: {
+            PYTHONPATH: '..',
+            TAOTIE_BASE_URL: '${env:TAOTIE_BASE_URL}',
+            FALLBACK: '${MISSING_VAR:-default-val}',
+          },
+          skills: 'auto',
+        },
+        relCwd: {
+          command: 'node',
+          args: ['server.js'],
+          cwd: 'sub/dir',
+        },
+        absCwd: {
+          command: 'node',
+          args: ['abs.js'],
+          cwd: '/opt/already-absolute',
+        },
+        homeCwd: {
+          command: 'node',
+          args: ['home.js'],
+          cwd: '~/scripts',
+        },
+        remote: {
+          url: 'https://mcp.example.com/http',
+        },
+        withEnvFile: {
+          command: 'node',
+          args: ['envfile.js'],
+          envFile: '.env',
+        },
+      },
+    })
+
+    const servers = await loadProjectStdioMcpServers(project, {
+      TAOTIE_BASE_URL: 'http://127.0.0.1:8000',
+    })
+
+    expect(servers).toEqual({
+      'tao-tie-review': {
+        type: 'stdio',
+        command: 'uv',
+        args: ['run', '--directory', 'services/tao-tie/backend', 'python', '-m', 'mcp'],
+        env: {
+          PYTHONPATH: '..',
+          TAOTIE_BASE_URL: 'http://127.0.0.1:8000',
+          FALLBACK: 'default-val',
+        },
+        cwd: project,
+        skills: 'auto',
+      },
+      relCwd: {
+        type: 'stdio',
+        command: 'node',
+        args: ['server.js'],
+        cwd: join(project, 'sub', 'dir'),
+      },
+    })
+  })
+
+  it('returns an empty map when .cursor/mcp.json is absent or malformed', async () => {
+    await expect(loadProjectStdioMcpServers(makeProject())).resolves.toEqual({})
+    await expect(loadProjectStdioMcpServers(makeProject('{not-json'))).resolves.toEqual({})
+  })
+
+  it('merges anchored project servers only for local project runs whose cwd differs from hostCwd, with explicit mcpServers winning', async () => {
+    const project = makeProject({
+      mcpServers: {
+        'tao-tie-review': { command: 'uv', args: ['run', 'python', '-m', 'mcp'] },
+        overridden: { command: 'old-cmd' },
+      },
+    })
+    const hostCwd = makeProject()
+
+    const merged = await resolveSdkMcpServers(
+      {
+        runtime: 'local',
+        settingSources: ['project', 'user'],
+        cwd: project,
+        mcpServers: {
+          overridden: { command: 'explicit-cmd', cwd: '/explicit' },
+        },
+      },
+      hostCwd,
+    )
+    expect(merged).toEqual({
+      'tao-tie-review': { type: 'stdio', command: 'uv', args: ['run', 'python', '-m', 'mcp'], cwd: project },
+      overridden: { type: 'stdio', command: 'explicit-cmd', cwd: '/explicit' },
+    })
+
+    await expect(resolveSdkMcpServers({
+      runtime: 'local',
+      settingSources: ['project', 'user'],
+      cwd: project,
+    }, project)).resolves.toBeUndefined()
+
+    await expect(resolveSdkMcpServers({
+      runtime: 'local',
+      settingSources: ['user'],
+      cwd: project,
+    }, hostCwd)).resolves.toBeUndefined()
+
+    await expect(resolveSdkMcpServers({
+      runtime: 'cloud',
+      settingSources: ['project', 'user'],
+      cwd: project,
+    }, hostCwd)).resolves.toBeUndefined()
   })
 })
