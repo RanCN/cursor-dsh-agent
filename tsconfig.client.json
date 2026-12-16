@@ -171,6 +171,7 @@
     { "path": "./packages/client/ui-cursor-fast" },
     { "path": "./packages/client/ui-settings-shell" },
     { "path": "./packages/client/ui-settings-agent-loop" },
+    { "path": "./packages/client/ui-settings-network-proxy/tsconfig.client.json" },
     { "path": "./packages/computer-use/cua/tsconfig.client.json" },
     { "path": "./packages/experimental/timeline/tsconfig.client.json" },
     { "path": "./packages/client/ui-settings-session-log" },

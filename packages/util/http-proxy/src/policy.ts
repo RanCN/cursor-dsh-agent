@@ -71,8 +71,21 @@ export interface ProxyPolicy {
   readonly httpsProxy?: string
   /** The bypass list, already merged with {@link LOOPBACK_NO_PROXY}. Empty when nothing is bypassed. */
   readonly noProxy: string
-  /** Which layer supplied the winning proxy URL; `env` when either field came from the environment. */
-  readonly source: 'env' | 'none'
+  /** Which layer supplied the winning proxy URL; `env` from launch environment, `config` from runtime settings. */
+  readonly source: 'env' | 'config' | 'none'
+}
+
+/** Outbound proxy mode selectable from runtime configuration. */
+export type ProxyConfigMode = 'env' | 'custom' | 'direct'
+
+/** Runtime proxy settings resolved into a {@link ProxyPolicy}. */
+export interface ProxyConfigInput {
+  /** Whether to follow the launch environment, apply a custom proxy URL, or force direct connections. */
+  readonly mode: ProxyConfigMode
+  /** Custom `http://` or `https://` proxy URL used when `mode` is `'custom'`. */
+  readonly proxyUrl?: string
+  /** Comma- or whitespace-separated hosts/suffixes bypassed when `mode` is `'custom'`. */
+  readonly noProxy?: string
 }
 
 /** A policy that proxies nothing. Callers that have not installed a policy resolve URLs against this. */
@@ -320,6 +333,60 @@ export function resolveProxyPolicy(env: EnvLookup): ProxyResolution {
       ...httpsProxy === undefined ? {} : { httpsProxy },
       noProxy: withLoopback(readEnv(env, 'no_proxy')?.value),
       source: 'env',
+    },
+    diagnostics,
+  }
+}
+
+/**
+ * Strip embedded userinfo credentials from a proxy URL for display and diagnostics.
+ *
+ * @param raw - the raw proxy URL string.
+ * @returns the redacted URL without username or password, or `'<invalid-url>'` when unparseable.
+ */
+export function redactProxyUrl(raw: string): string {
+  const parsed = URL.parse(raw.trim())
+  if (parsed === null) return '<invalid-url>'
+  if (parsed.pathname === '/' && parsed.search === '' && parsed.hash === '') {
+    return `${parsed.protocol}//${parsed.host}`
+  }
+  parsed.username = ''
+  parsed.password = ''
+  return parsed.href
+}
+
+/**
+ * Resolve the outbound proxy policy from runtime configuration, falling back to `fallbackEnv`
+ * when `config.mode` is `'env'`.
+ *
+ * @param config - runtime proxy configuration fields.
+ * @param fallbackEnv - launch environment snapshot used when `config.mode === 'env'`.
+ * @returns the resolved policy plus any rejection diagnostics.
+ */
+export function resolveProxyPolicyFromConfig(
+  config: ProxyConfigInput,
+  fallbackEnv: EnvLookup,
+): ProxyResolution {
+  if (config.mode === 'env') return resolveProxyPolicy(fallbackEnv)
+  if (config.mode === 'direct') return { policy: DIRECT_POLICY, diagnostics: [] }
+  const diagnostics: ProxyDiagnostic[] = []
+  const trimmed = config.proxyUrl?.trim() ?? ''
+  if (trimmed === '') {
+    diagnostics.push({
+      kind: 'invalid',
+      origin: 'proxyUrl',
+      message: 'proxyUrl is empty; connecting directly',
+    })
+    return { policy: DIRECT_POLICY, diagnostics }
+  }
+  const accepted = acceptProxyUrl({ value: trimmed, name: 'proxyUrl' }, diagnostics)
+  if (accepted.kind !== 'accepted') return { policy: DIRECT_POLICY, diagnostics }
+  return {
+    policy: {
+      httpProxy: accepted.value,
+      httpsProxy: accepted.value,
+      noProxy: withLoopback(config.noProxy),
+      source: 'config',
     },
     diagnostics,
   }

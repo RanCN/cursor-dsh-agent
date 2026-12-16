@@ -73,9 +73,10 @@ A proxy value the package cannot use — a SOCKS or PAC URL, an unparseable stri
 
 | File | Holds |
 |---|---|
-| `src/policy.ts` | Resolution and bypass matching; a diagnostic names the variable, never its value. Imports no transport, so it stays loadable where undici is absent. |
-| `src/install.ts` | The global dispatcher, the active-policy record, the route, and the child environment. Imports undici dynamically. |
-| `src/index.ts` | The package face: five functions and two types. |
+| `src/policy.ts` | Resolution (from launch environment or runtime config), URL redaction, and bypass matching; a diagnostic names the variable, never its value. Imports no transport, so it stays loadable where undici is absent. |
+| `src/node-transport.ts` | Reversible hooks for Node's `http`, `https`, and `http2` (HTTP `CONNECT` tunneling with native ALPN `h2`) plus `testProxyConnection`. |
+| `src/install.ts` | The global dispatcher, Node transport hook lifecycle, runtime `installProxyPolicy`, change notifications, active-policy summary, and child environment. Imports undici dynamically. |
+| `src/index.ts` | The package face. |
 
 ### Bypass matching
 

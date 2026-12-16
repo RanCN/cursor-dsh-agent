@@ -11,6 +11,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SDKModel } from '@cursor/sdk'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { onProxyPolicyChange } from '@deepseek-ai/dsh-http-proxy'
 import {
   LlmAdapter,
   LlmError,
@@ -352,6 +353,12 @@ class CursorModelCatalogAdapter extends LlmAdapter implements CursorModelParamet
     void this.resolveCatalogEntries().catch(() => undefined)
   }
 
+  /** Clear cached model discovery results and re-prefetch after outbound proxy changes. */
+  invalidateDiscoveryCache(): void {
+    this.cache = undefined
+    this.prefetch()
+  }
+
   supportsFast(modelId: string): boolean {
     const entry = this.dynamicById.get(modelId) ?? this.staticById.get(modelId)
     return entry?.supportsFast === true
@@ -494,6 +501,10 @@ export function apply(ctx: Context, config: ModelCatalogSettings): void {
   ctx.effect(
     () => ctx.llm.registerAdapter([config.provider], adapter),
     'llmCursorCatalog.register()',
+  )
+  ctx.effect(
+    () => onProxyPolicyChange(() => { adapter.invalidateDiscoveryCache() }),
+    'llmCursorCatalog.proxyChange()',
   )
   adapter.prefetch()
 }

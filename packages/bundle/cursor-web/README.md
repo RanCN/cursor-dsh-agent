@@ -44,6 +44,7 @@ The bundle has no runtime module; its substance is `cordis.patch.yml` plus `pres
 | `deepseek-chat-import` | Disabled: no DeepSeek chat importer. |
 | `agent-preset-registry` | Kept enabled with `default: cursor`. |
 | `preset-cursor` | Inserted declaration mounting `skill-filesystem` (for Web `/` skill completion) and `plan-mode` (for Web plan UI). |
+| `network-proxy` | Inserted declaration mounting `@deepseek-ai/dsh-client-ui-settings-network-proxy` (`probeUrl: https://api2.cursor.sh`) for outbound HTTP/HTTPS/HTTP2 proxy settings. |
 
 The model selector keeps using the `cursor-sdk` catalog that `cursor-base` mounts, so the Cursor models appear without a DeepSeek provider.
 

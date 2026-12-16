@@ -115,6 +115,10 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   // setup installs model selection into the installed Agent scope.
   '@deepseek-ai/dsh-agent': ['emitAgentEvent', 'installModelSelection'],
   // File queries and launches use the Host's installed desktop integration.
+  '@deepseek-ai/dsh-http-proxy': [
+    'describeActiveProxy', 'installProxyPolicy',
+    'proxyForUrl', 'redactProxyUrl', 'resolveProxyPolicy', 'resolveProxyPolicyFromConfig', 'testProxyConnection',
+  ],
   '@deepseek-ai/dsh-native-command': [
     'canOpenNativePath', 'nativeFileManager', 'nativeFileApplications', 'openNativeFileApplication',
     'openNativeAssociatedPath', 'revealNativePath',

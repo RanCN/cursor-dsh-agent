@@ -57,6 +57,9 @@
       "path": "../../util/atomic-write"
     },
     {
+      "path": "../../util/http-proxy"
+    },
+    {
       "path": "../../util/launch-environment"
     },
     {

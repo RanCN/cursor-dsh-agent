@@ -18,9 +18,32 @@
 export {
   clearedProxyEnv,
   createRouteDispatcher,
+  describeActiveProxy,
   installProxyFromEnvironment,
+  installProxyPolicy,
+  onProxyPolicyChange,
   proxyEnvironmentForChild,
   proxyRouteFor,
+  type ActiveProxySummary,
   type DispatcherOptions,
   type ProxyRoute,
 } from './install.ts'
+export {
+  DIRECT_POLICY,
+  proxyForUrl,
+  redactProxyUrl,
+  resolveProxyPolicy,
+  resolveProxyPolicyFromConfig,
+  type EnvLookup,
+  type ProxyConfigInput,
+  type ProxyConfigMode,
+  type ProxyDiagnostic,
+  type ProxyPolicy,
+  type ProxyResolution,
+} from './policy.ts'
+export {
+  ProxyConnectError,
+  testProxyConnection,
+  type ProxyTestOptions,
+  type ProxyTestResult,
+} from './node-transport.ts'

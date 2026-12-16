@@ -13,10 +13,12 @@ import {
   POLICY_ENV_NAMES,
   PROXY_ENV_NAMES,
   proxyForUrl,
+  redactProxyUrl,
   resolveProxyPolicy,
   type EnvLookup,
   type ProxyPolicy,
 } from './policy.ts'
+import { installNodeTransportProxy, type NodeTransportHandle } from './node-transport.ts'
 
 
 /** The active policy, or `undefined` until one is installed. Process-wide, like the dispatcher it tracks. */
@@ -36,6 +38,85 @@ let inheritedProxyEnv: Readonly<Record<string, string | undefined>> | undefined
 
 /** The dispatcher installed with {@link active}, so a route can hand back the one already routing. */
 let installed: Dispatcher | undefined
+
+/** Shared Node built-in (`http`/`https`/`http2`) proxy hook, reference-counted across active installs. */
+let nodeTransport: NodeTransportHandle | undefined
+let nodeTransportRefs = 0
+
+/** Listeners notified whenever the active process-wide proxy policy changes. */
+const policyListeners = new Set<(policy: ProxyPolicy | undefined) => void>()
+
+/** Redacted view of the currently active process-wide outbound proxy policy. */
+export interface ActiveProxySummary {
+  /** Which layer supplied the active policy (`env`, `config`, or `none`). */
+  readonly source: ProxyPolicy['source']
+  /** Redacted proxy URL for `http:` origins, when active. */
+  readonly httpProxy?: string
+  /** Redacted proxy URL for `https:` origins, when active. */
+  readonly httpsProxy?: string
+  /** Effective bypass list (including loopback entries when proxying). */
+  readonly noProxy: string
+}
+
+/** Acquire the shared Node built-in transport hook and return a release callback. */
+function acquireNodeTransport(): () => void {
+  if (nodeTransportRefs === 0) {
+    nodeTransport = installNodeTransportProxy(() => active)
+  }
+  nodeTransportRefs += 1
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    nodeTransportRefs -= 1
+    if (nodeTransportRefs === 0) {
+      nodeTransport?.dispose()
+      nodeTransport = undefined
+    } else {
+      nodeTransport?.drainProxiedSessions()
+    }
+  }
+}
+
+/** Notify all policy-change listeners, isolating any listener failure. */
+function notifyPolicyChange(policy: ProxyPolicy | undefined): void {
+  for (const listener of [...policyListeners]) {
+    try {
+      listener(policy)
+    } catch (_listenerError: unknown) {
+      // One subscriber failing must not prevent proxy installation or cleanup.
+    }
+  }
+}
+
+/**
+ * Subscribe to changes in the active process-wide proxy policy.
+ *
+ * @param listener - invoked after each install or disposal updates the active policy.
+ * @returns a disposer removing the listener.
+ */
+export function onProxyPolicyChange(listener: (policy: ProxyPolicy | undefined) => void): () => void {
+  policyListeners.add(listener)
+  return () => { policyListeners.delete(listener) }
+}
+
+/**
+ * Describe the currently active process-wide proxy policy with any embedded credentials redacted.
+ *
+ * @returns redacted summary of the active proxy routing.
+ */
+export function describeActiveProxy(): ActiveProxySummary {
+  const policy = active
+  if (policy === undefined || policy.source === 'none') {
+    return { source: 'none', noProxy: '' }
+  }
+  return {
+    source: policy.source,
+    ...policy.httpProxy === undefined ? {} : { httpProxy: redactProxyUrl(policy.httpProxy) },
+    ...policy.httpsProxy === undefined ? {} : { httpsProxy: redactProxyUrl(policy.httpsProxy) },
+    noProxy: policy.noProxy,
+  }
+}
 
 /**
  * How this process must send one request.
@@ -205,8 +286,10 @@ async function installGlobalProxy(policy: ProxyPolicy, options: DispatcherOption
     // silent no-op. With nothing installed there is nothing to displace.
     if (previousPolicy === undefined) {
       active = policy
+      notifyPolicyChange(active)
       return () => {
         active = previousPolicy
+        notifyPolicyChange(active)
         return Promise.resolve()
       }
     }
@@ -222,11 +305,15 @@ async function installGlobalProxy(policy: ProxyPolicy, options: DispatcherOption
     undici.setGlobalDispatcher(direct)
     active = policy
     installed = undefined
+    nodeTransport?.drainProxiedSessions()
+    notifyPolicyChange(active)
     return async () => {
       undici.setGlobalDispatcher(previous)
       active = previousPolicy
       installed = previousInstalled
       restoreEnv?.()
+      nodeTransport?.drainProxiedSessions()
+      notifyPolicyChange(active)
       await direct.close()
     }
   }
@@ -235,16 +322,37 @@ async function installGlobalProxy(policy: ProxyPolicy, options: DispatcherOption
   const previousDispatcher = getGlobalDispatcher()
   const previousInstalled = installed
   const agent = await createPolicyDispatcher(policy, options)
+  const releaseNodeTransport = acquireNodeTransport()
   setGlobalDispatcher(agent)
   active = policy
   installed = agent
+  nodeTransport?.drainProxiedSessions()
+  notifyPolicyChange(active)
   return async () => {
     setGlobalDispatcher(previousDispatcher)
     active = previousPolicy
     installed = previousInstalled
     restoreEnv()
+    releaseNodeTransport()
+    notifyPolicyChange(active)
     await agent.close()
   }
+}
+
+/**
+ * Install an already-resolved {@link ProxyPolicy} over the process-wide outbound transport
+ * (`fetch`, Node `http`/`https`/`http2`, and child `process.env`). Disposing restores the
+ * previous policy and closes drained proxy connections.
+ *
+ * @param policy - the resolved policy to activate (`DIRECT_POLICY` forces direct connections).
+ * @param options - optional dispatcher overrides; `allowH2` unset keeps undici's own default.
+ * @returns a disposer restoring the previous dispatcher, Node hooks, policy, and environment.
+ */
+export async function installProxyPolicy(
+  policy: ProxyPolicy,
+  options: DispatcherOptions = {},
+): Promise<() => Promise<void>> {
+  return await installGlobalProxy(policy, options)
 }
 
 
