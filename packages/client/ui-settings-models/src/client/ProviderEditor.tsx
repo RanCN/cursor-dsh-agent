@@ -54,7 +54,7 @@ import { RetryPolicyEditor, retryPolicyDefaults, retryPolicyFailure } from './Re
 import styles from './ModelsSection.module.css'
 
 /** Per-adapter-family curated field sets (unknown namespaces get the hint alone). */
-type EditorLayout = 'deepseek' | 'pi-ai' | 'unknown'
+type EditorLayout = 'deepseek' | 'pi-ai' | 'cursor' | 'unknown'
 
 /** Why a save stopped. */
 interface SaveFailure {
@@ -107,6 +107,8 @@ export interface ProviderEditorProps {
   credentialChecks?: Readonly<Record<string, CredentialInfo>>
   /** Section copy. */
   t: (key: keyof typeof en) => string
+  /** Live Cursor catalog rows; the Cursor layout lists these names and does not edit them. */
+  catalogModels?: readonly { readonly id: string; readonly name: string }[]
   /** Disable writes (read-only settings provider). */
   readOnly: boolean
   /** Render only the credential field and actions, without provider settings. */
@@ -183,6 +185,7 @@ export function pathOps(
 function layoutOf(ns: string): EditorLayout {
   if (ns === 'llm-deepseek') return 'deepseek'
   if (ns === 'llm-pi-ai') return 'pi-ai'
+  if (ns === 'llm-cursor-catalog') return 'cursor'
   return 'unknown'
 }
 
@@ -292,10 +295,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     ?? (editsReasoning ? validateReasoningEfforts(value, reasoning.levelsOnly ? reasoning.levels : undefined) : undefined)
   // Inherited models are checked too where the protocol narrows their levels:
   // switching an inherited route's protocol must not write a route its own models break.
-  const modelFailure = validateModels(schema.getPath(draft, ['models'])
-    ?? (reasoning.levelsOnly ? schema.getPath(fallback, ['models']) : undefined))
+  const modelFailure = layout === 'cursor'
+    ? undefined
+    : validateModels(schema.getPath(draft, ['models'])
+      ?? (reasoning.levelsOnly ? schema.getPath(fallback, ['models']) : undefined))
   const retryNode = useMemo(
-    () => layout === 'unknown' ? undefined : schema.nodeAtPath(root, [...settingsPath, 'retryPolicy']),
+    () => layout === 'unknown' || layout === 'cursor' ? undefined : schema.nodeAtPath(root, [...settingsPath, 'retryPolicy']),
     [layout, root, schema, settingsPath],
   )
   const retryDefaults = retryNode === undefined
@@ -348,7 +353,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       && stringAt(schema.getPath(namespace.base, settingsPath), 'apiKeyEnv') === undefined && keyValue.length > 0
       ? schema.setPath(profileDraft, ['apiKeyEnv'], keyRef)
       : profileDraft
-    if (props.credentialOnly !== true) {
+    if (props.credentialOnly !== true && layout !== 'cursor') {
       // The same checker refuses the save in the submit handler, so a card cannot reach this
       // with a bad row; it stays because the schema check below would refuse
       // the write with a message naming a path instead of the row, and because
@@ -507,7 +512,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
    * narrowed so the per-family branches below are total: an unknown namespace
    * renders the hint instead and never reaches this body.
    */
-  const curatedFields = (family: 'deepseek' | 'pi-ai'): ReactNode => {
+  const curatedFields = (family: 'deepseek' | 'pi-ai' | 'cursor'): ReactNode => {
     // What a hand-declared route names for itself and nothing else can supply.
     // A whole-section `llm-deepseek` profile is a composition fact with no
     // per-route identity for its schema to carry, hence the family test.
@@ -565,7 +570,20 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
             {shownKeyFailure !== undefined
               && <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
           </div>}
-        {props.credentialOnly !== true
+        {props.credentialOnly !== true && family === 'cursor'
+          ? (
+            <div className={styles['field']}>
+              <span className={styles['fieldLabel']}>{t('models')}</span>
+              <p className={styles['advancedHint']}>{t('cursorModelsReadonly')}</p>
+              <ul className={styles['cursorModelList']}>
+                {(props.catalogModels ?? []).map(model => (
+                  <li key={model.id}>{model.name}</li>
+                ))}
+              </ul>
+            </div>
+          )
+          : null}
+        {props.credentialOnly !== true && family !== 'cursor'
           && (
             <>
               {/* Both families edit the same rows through the same contract; only

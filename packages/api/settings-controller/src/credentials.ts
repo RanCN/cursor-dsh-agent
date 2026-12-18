@@ -6,9 +6,9 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { credentialRef, parseCredentialKey } from '@deepseek-ai/dsh-credentials'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import type { CredentialInfo } from '@deepseek-ai/dsh-credentials/types'
+import type { CredentialInfo, CredentialRecordInfo } from '@deepseek-ai/dsh-credentials/types'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
 
@@ -25,6 +25,8 @@ const describeRequestSchema = z.object({
 })
 const setRequestSchema = z.object({ ref: credentialRefSchema, value: z.string().min(1) })
 const unsetRequestSchema = z.object({ ref: credentialRefSchema })
+const credentialKeySchema = z.string().regex(/^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/)
+const describeRecordRequestSchema = z.object({ key: credentialKeySchema })
 
 /** Parse the domain constraints that are more specific than generated TypeScript codecs. */
 function parseRequest<T>(method: string, schema: z.ZodType<T>, value: unknown): T {
@@ -48,6 +50,19 @@ function projectCredentialInfo(info: CredentialInfo): CredentialInfo {
     ...info.source === undefined ? {} : { source: info.source },
     writable: info.writable,
     ...info.masked === undefined ? {} : { masked: info.masked },
+  }
+}
+
+/**
+ * Copy exactly the fields {@link CredentialRecordInfo} declares.
+ * @param info - the provider's answer for one record.
+ * @returns the same facts with nothing else attached.
+ */
+function projectCredentialRecordInfo(info: CredentialRecordInfo): CredentialRecordInfo {
+  return {
+    configured: info.configured,
+    ...info.kind === undefined ? {} : { kind: info.kind },
+    writable: info.writable,
   }
 }
 
@@ -103,6 +118,19 @@ export class CredentialsController extends TypertRemoteService {
     const branded = credentialRef(request.ref)
     const credentials = this.provider()
     await this.write(request.ref, () => credentials.set(branded, request.value))
+  }
+
+  /**
+   * Describe one stored record without returning its value.
+   * @param key - record address `<scope>/<id>`.
+   * @returns presence, discriminant, and writability.
+   * @throws RemoteError when the request is invalid or no credential provider is mounted.
+   */
+  @Remote
+  async describeRecord(key: string): Promise<CredentialRecordInfo> {
+    const request = parseRequest('credentials.describeRecord', describeRecordRequestSchema, { key })
+    const credentials = this.provider()
+    return projectCredentialRecordInfo(await credentials.describeRecord(parseCredentialKey(request.key)))
   }
 
   /**

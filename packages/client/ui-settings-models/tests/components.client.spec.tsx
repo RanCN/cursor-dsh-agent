@@ -3184,6 +3184,17 @@ it('keeps an inherited profile endpoint ahead of dynamic provider configuration'
   expect(input.getAttribute('aria-describedby')).toBeNull()
 })
 
+it('lists live Cursor catalog models without an editor for them', () => {
+  const namespace = wireNamespaces().find(view => view.ns === 'llm-plain')!
+  render(<ProviderEditor provider="cursor-sdk" displayName="Cursor SDK" adapterNs="llm-cursor-catalog"
+    catalogModels={[{ id: 'composer-2.5', name: 'Composer 2.5' }]}
+    namespace={namespace} settingsPath={[]} schema={settingsSchema}
+    operations={operationsWith(scriptedFace().face)} t={t} readOnly={false} onClose={vi.fn()} />)
+  expect(screen.getByText(en.cursorModelsReadonly)).toBeTruthy()
+  expect(screen.getByText('Composer 2.5')).toBeTruthy()
+  expect(screen.queryByLabelText(`${en.modelId} 1`)).toBeNull()
+})
+
 it('renders the localized account row as signed in without an edit action', async () => {
   const scripted = scriptedFace({})
   const { controller } = await mountFace(scripted)

@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-18-cursor-dual-path-login.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-18-cursor-dual-path-login.md
+/agent-note-cursor-dual-path-login-uses-stored-credentials-and-authorization:
+  en: 63abfd0bfca346c5
+  zh: ca28e8823b9c22c1
+/agent-note-cursor-dual-path-login-uses-stored-credentials-and-authorization/problem:
+  en: 230e814061ef3cd0
+  zh: 8b88237f7f20040d
+/agent-note-cursor-dual-path-login-uses-stored-credentials-and-authorization/decision:
+  en: 167f73ed7cffbfb2
+  zh: 3a7dacf44a721111
+/agent-note-cursor-dual-path-login-uses-stored-credentials-and-authorization/alternatives-considered:
+  en: 7e913315efec6a43
+  zh: e0afdf54b3c44809
+/agent-note-cursor-dual-path-login-uses-stored-credentials-and-authorization/consequences:
+  en: 69127f2bc0d93433
+  zh: d79e626a262e6885

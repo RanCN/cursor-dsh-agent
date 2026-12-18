@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { CredentialInfo } from '@deepseek-ai/dsh-credentials/types'
+import { credentialKey } from '@deepseek-ai/dsh-credentials'
+import type { CredentialInfo, CredentialRecordInfo } from '@deepseek-ai/dsh-credentials/types'
 import { remoteErrorOf, remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import CredentialsController from '../src/credentials.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
@@ -47,6 +48,7 @@ describe('the credentials Remote namespace a configuration surface calls', () =>
     expect(remoteMethods(controller)).toEqual([
       { method: 'describe', invocation: { kind: 'direct' } },
       { method: 'set', invocation: { kind: 'direct' } },
+      { method: 'describeRecord', invocation: { kind: 'direct' } },
       { method: 'unset', invocation: { kind: 'direct' } },
     ])
   })
@@ -57,6 +59,7 @@ describe('the credentials Remote namespace a configuration surface calls', () =>
     for (const call of [
       () => ctx.credentialsController.describe(['DEEPSEEK_API_KEY']),
       () => ctx.credentialsController.set('DEEPSEEK_API_KEY', 'sk-live'),
+      () => ctx.credentialsController.describeRecord('agent-loop-cursor/login'),
       () => ctx.credentialsController.unset('DEEPSEEK_API_KEY'),
     ]) {
       const failure = await call().catch((error: unknown) => error)
@@ -83,6 +86,7 @@ describe('the credentials Remote namespace a configuration surface calls', () =>
     for (const call of [
       () => controller.describe(['DEEPSEEK_API_KEY', 'not a var']),
       () => controller.set('not a var', 'sk-live'),
+      () => controller.describeRecord('Not A Key'),
       () => controller.unset('not a var'),
     ]) {
       const failure = await call().catch((error: unknown) => error)
@@ -129,6 +133,23 @@ describe('the credentials Remote namespace a configuration surface calls', () =>
     const controller = await boot()
     const failure = await controller.set('DEEPSEEK_API_KEY', '').catch((error: unknown) => error)
     expect(remoteErrorOf(failure)).toMatchObject({ code: 'gateway/bad-request' })
+  })
+
+  it('describes a stored record without returning its payload', async () => {
+    const ctx = new Context()
+    await ctx.plugin(MemoryCredentials)
+    await ctx.plugin(CredentialsController)
+    const key = credentialKey('agent-loop-cursor', 'login')
+    await ctx.credentials.modifyRecord(key, async () => ({
+      kind: 'grant',
+      payload: { apiKey: 'cursor-secret-key', email: 'dev@example.com', expiresAt: 1 },
+    }))
+    const described = await ctx.credentialsController.describeRecord('agent-loop-cursor/login')
+    expect(described).toEqual({ configured: true, kind: 'grant', writable: true } satisfies CredentialRecordInfo)
+    expect(JSON.stringify(described)).not.toContain('cursor-secret-key')
+    expect(JSON.stringify(described)).not.toContain('dev@example.com')
+    expect(await ctx.credentialsController.describeRecord('agent-loop-cursor/missing'))
+      .toEqual({ configured: false, writable: true })
   })
 
   it('stringifies a refusal that is not an Error', async () => {

@@ -9,9 +9,9 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-agent-loop-cursor` 在官方 Cursor SDK 之上实现 `Agent` 契约。它在 `ctx.agents` 上注册 `AgentFactory`，拥有与默认驱动器相同的持久轮次与步骤生命周期，并把每次 Cursor 运行记录为标准会话事件。模型调用、文件修改、Shell 命令与内部工具循环都由 Cursor 执行；本包把每次工具调用与结果镜像到日志，供 Web UI 卡片和回放使用，从不触发 DSH 工具。
+`dsh-agent-loop-cursor` 在官方 Cursor SDK 之上实现 `Agent` 契约。它在 `ctx.agents` 上注册 `AgentFactory`，拥有与默认驱动器相同的持久轮次与步骤生命周期，并把每次 Cursor 运行记录为会话事件。模型调用、文件修改、Shell 命令与工具循环都由 Cursor 执行；本包把每次工具调用与结果镜像到日志，供 Web UI 卡片和回放使用，从不触发 DSH 工具。
 
-当 profile 只使用 `CURSOR_API_KEY` 运行时，用它替代 `dsh-agent-loop`。虚拟 `cursor-sdk` 模型目录无需本地模型适配器即可提供选择器元数据。
+当 profile 使用 Cursor API Key 或 Cursor 账号登录时，用它替代 `dsh-agent-loop`。虚拟 `cursor-sdk` 目录无需本地模型适配器即可提供选择器元数据。
 
 ## 目录
 
@@ -27,7 +27,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-在解析 `sessions`、`sessionData`、`sessionProjections` 与 `agents` 的组合中挂载 `@deepseek-ai/dsh-agent-loop-cursor`。它注册 `ctx.cursorAgentLoop` 并占用 `ctx.agents` 唯一的工厂槽位；不要在同一组合中再挂载 `dsh-agent-loop`。把 `@deepseek-ai/dsh-agent-loop-cursor/model-catalog` 作为独立行挂载，以发布 `cursor-sdk` provider 路由。
+在解析 `sessions`、`sessionData`、`sessionProjections` 与 `agents` 的组合中挂载 `@deepseek-ai/dsh-agent-loop-cursor`。它注册 `ctx.cursorAgentLoop` 并占用 `ctx.agents` 唯一的工厂槽位；不要在同一组合中再挂载 `dsh-agent-loop`。把 `@deepseek-ai/dsh-agent-loop-cursor/model-catalog` 作为独立行挂载，以发布 `cursor-sdk` provider 路由。当组合同时挂载 `credentials` 与 `authorization` 时，再挂载 `@deepseek-ai/dsh-agent-loop-cursor/auth`；这两项服务缺席时该行保持 pending，这也是随附 headless 的姿态。
 
 ```yaml
 - id: agent-loop-cursor
@@ -44,7 +44,7 @@ kind: "package-reference"
 | 字段 | 契约 |
 |---|---|
 | `provider` | 与目录行共享的路由；默认 `cursor-sdk`。 |
-| `apiKeyEnv` | 每次 create/resume 时解析的凭证引用：已挂载时经 `ctx.credentials`，否则读取启动环境与 `.env` 文件。默认 `CURSOR_API_KEY`。 |
+| `apiKeyEnv` | 每次 create/resume 时解析的凭证引用。已挂载 `ctx.credentials` 时，已保存的文件值优先，其次是未过期的 Cursor 登录记录，然后才是启动环境与 `.env` 文件。默认 `CURSOR_API_KEY`。 |
 | `defaultModel` | 会话未记录选择时使用的模型。 |
 | `runtime` | `local` 在会话工作目录运行；`cloud` 使用 Cursor 托管 VM，并要求 `cloudRepos`。 |
 | `defaultCwd` | 覆盖会话头部的 `cwd`；否则使用该 `cwd` 或 `process.cwd()`。 |
@@ -58,7 +58,7 @@ kind: "package-reference"
 | `modelSwitchPolicy` | `recreate` 在模型变化时新建 Cursor agent；`pass-through` 每次运行传入新模型。 |
 | `bootstrapHistoryMaxChars` | 重建 agent 时回放历史前缀的上限。 |
 
-模型选择器写入 `model/selection`；下一步通过 `agent.model.current()` 读取，并记录到 `request/header`。缺失或非法的 Key 会在首次运行时以指明 `CURSOR_API_KEY` 的 `AUTH` 错误失败。
+模型选择器写入 `model/selection`；下一步通过 `agent.model.current()` 读取，并记录到 `request/header`。缺失或非法的 Key 会在首次运行时以 `AUTH` 错误失败，并提示在 Models 页保存密钥、登录 Cursor，或导出 `CURSOR_API_KEY`。
 
 -----
 
@@ -74,9 +74,11 @@ kind: "package-reference"
 | `event-mapper.ts` | 增量安全的文本与推理块、工具调用镜像，以及未完成工具的收敛。 |
 | `inbox.ts` | DSH 队列消费方共享的持久收件箱投影与命令门面。 |
 | `assistant-stream.ts` | `start`/`chunk`/`end` 帧，以及与 assistant 消息一同存储的紧凑流。 |
-| `model-catalog.ts` | 虚拟 `cursor-sdk` provider 路由与模型列表。 |
+| `model-catalog.ts` | 虚拟 `cursor-sdk` provider 路由、可配置的 Models 页注册，以及模型列表。 |
+| `auth.ts` | Cursor 登录 flow，以及启动、取消、报告和退出该登录的 `cursor` Remote。 |
+| `login-record.ts` | 存放在 `agent-loop-cursor/login` 的 grant 载荷；配置界面永远拿不到铸出的密钥。 |
 
-一步会领取收件箱批次、记录用户消息与请求信封、解析或创建已绑定的 Cursor agent，并流式执行一次运行。Cursor 工具调用写入 `tool/call`，结果写入 `tool/result`；从不调用 DSH `ctx.tools`。取消时调用 `Run.cancel()`，把已可见前缀存为中断的 assistant 消息，并把未完成工具收敛为错误，避免卡片一直转圈。
+一步会领取收件箱批次、记录用户消息与请求信封、解析或创建已绑定的 Cursor agent，并流式执行一次运行。Cursor 工具调用写入 `tool/call`，结果写入 `tool/result`；从不调用 DSH `ctx.tools`。计划模式会把自定义 `exit_plan_mode` 与 Cursor 内置 `createPlan` 都镜像为 `exit_plan_mode`；`createPlan` 要等 Markdown 计划完整后才写入 `tool/call`。取消时调用 `Run.cancel()`，把已可见前缀存为中断的 assistant 消息，并把未完成工具收敛为错误，避免卡片一直转圈。
 
 绑定存储优先使用已挂载的 `storageDomain`（域 `cursor_agent_sessions`），否则使用配置的 JSON 文件或内存。resume 报告 agent 不存在时会重建，并在该提示前加上带上限、带标注的历史摘要；鉴权与传输错误直接透传。
 
@@ -135,6 +137,7 @@ kind: "package-reference"
 - **重绑摘要是有损的** — 重建的 Cursor agent 只看到带上限的文本前缀，而非结构化的会话历史。
 - **云端 resume 不携带本地设置** — 恢复云端 agent 只传凭证与模型。
 - **用量依赖 Cursor 上报** — 只有运行发出 usage 事件时才记录 token 计数。
+- **退出登录不会吊销已铸密钥** — 退出只会删除本地登录记录；该密钥在 Cursor 侧仍有效，直到过期或在 Cursor 控制台吊销。
 
 <a id="dev-note"></a>
 ### 开发备注

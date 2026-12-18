@@ -169,6 +169,7 @@
     { "path": "./packages/client/ui-permission-presets" },
     { "path": "./packages/client/ui-plan" },
     { "path": "./packages/client/ui-cursor-fast" },
+    { "path": "./packages/client/ui-settings-cursor" },
     { "path": "./packages/client/ui-settings-shell" },
     { "path": "./packages/client/ui-settings-agent-loop" },
     { "path": "./packages/client/ui-settings-network-proxy/tsconfig.client.json" },

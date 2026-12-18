@@ -427,6 +427,17 @@ export function extractPlanArg(args: unknown): string | undefined {
   return normalized.length === 0 ? undefined : normalized
 }
 
+/**
+ * Whether a mirrored Cursor call is the built-in CreatePlan tool, including
+ * the `exit_plan_mode` rewrite used by `ui-plan`.
+ * @param name - normalized or raw tool name.
+ * @param source - optional origin tag from `normalizeCursorToolInvocation`.
+ * @returns true when the call is Cursor CreatePlan rather than the custom exit tool.
+ */
+export function isCreatePlanInvocation(name: string, source?: string): boolean {
+  return source === 'cursor-create-plan' || name === 'createPlan'
+}
+
 /** Helper to brand a validated raw tool call id string. */
 export function asToolCallId(raw: string): ToolCallId {
   return brandString<ToolCallId>(raw)

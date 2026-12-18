@@ -957,6 +957,34 @@ export interface ModelsConfig {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-settings-models -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-settings-network-proxy -->
+<a id="deepseek-aidsh-client-ui-settings-network-proxy"></a>
+
+## `@deepseek-ai/dsh-client-ui-settings-network-proxy`
+
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/client/ui-settings-network-proxy/src/index.ts`](../packages/client/ui-settings-network-proxy/src/index.ts)
+
+```ts config-catalog
+/** Validated configuration of {@link NetworkProxyService}. */
+export interface Config {
+  /** Whether to follow launch environment variables, apply a custom proxy URL, or connect directly. */
+  readonly mode: Volatile<NetworkProxyMode>
+  /** Custom `http://` or `https://` proxy URL used when `mode` is `'custom'`. */
+  readonly proxyUrl: Volatile<string>
+  /** Comma- or whitespace-separated hosts/suffixes bypassed when `mode` is `'custom'`. */
+  readonly noProxy: Volatile<string>
+  /** Target `https://` URL probed by the connection test button. */
+  readonly probeUrl: string
+  /** Maximum duration in milliseconds for one connectivity probe. */
+  readonly probeTimeoutMs: number
+}
+
+/** Outbound proxy routing mode configured in Settings. */
+export type NetworkProxyMode = 'env' | 'custom' | 'direct'
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-settings-network-proxy -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-sidebar-documentpreview -->
 <a id="deepseek-aidsh-client-ui-sidebar-documentpreview"></a>
 
@@ -6721,6 +6749,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-session-status` | `remoteAccess` · `sessions` · `sessionPersistence` · `typert` | [`packages/client/ui-session-status/src/index.ts`](../packages/client/ui-session-status/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings` | — | [`packages/client/ui-settings/src/index.ts`](../packages/client/ui-settings/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-agent-loop` | — | [`packages/client/ui-settings-agent-loop/src/index.ts`](../packages/client/ui-settings-agent-loop/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-settings-cursor` | — | [`packages/client/ui-settings-cursor/src/index.ts`](../packages/client/ui-settings-cursor/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-general` | — | [`packages/client/ui-settings-general/src/index.ts`](../packages/client/ui-settings-general/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-session-log` | — | [`packages/client/ui-settings-session-log/src/index.ts`](../packages/client/ui-settings-session-log/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-shell` | — | [`packages/client/ui-settings-shell/src/index.ts`](../packages/client/ui-settings-shell/src/index.ts) |

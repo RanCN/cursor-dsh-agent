@@ -1043,6 +1043,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['RemoteError when the request is invalid, no provider is mounted, or the provider refuses the write.'],
       },
       {
+        signature: '@Remote async describeRecord(key: string): Promise<CredentialRecordInfo>',
+        description: 'Describe one stored record without returning its value.',
+        parameters: [{ name: 'key', description: 'record address `<scope>/<id>`.' }],
+        returns: 'presence, discriminant, and writability.',
+        throws: ['RemoteError when the request is invalid or no credential provider is mounted.'],
+      },
+      {
         signature: '@Remote async unset(ref: string): Promise<void>',
         description: 'Remove one reference from a configuration surface.',
         parameters: [{ name: 'ref', description: 'reference name to remove.' }],
@@ -1183,6 +1190,79 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Request-image target the provider delivered for a stored screenshot when `screenshotTarget` is configured. A host that forwards screenshots outside a model request reads the same request version with it, so the image a caller sees matches the coordinate space the provider mapped.',
         parameters: [{ name: 'image', description: 'Durable screenshot attachment from a `cua` result.' }],
         returns: 'The fixed target, or undefined when the Agent\'s model route selects the delivered version.',
+      },
+    ],
+  },
+  {
+    key: 'cursorAgentLoop',
+    summary: 'Concrete Cursor driver service that registers its creation factory on `ctx.agents`.',
+    description: 'Concrete Cursor driver service that registers its creation factory on `ctx.agents`.',
+    methods: [
+      {
+        signature: 'readonly config: ResolvedCursorConfig',
+        description: 'Resolved configuration owned by the Cursor driver service.',
+        parameters: [],
+      },
+      {
+        signature: 'async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, \'cwd\'> = {}): Promise<Agent>',
+        description: 'Create an agent and session under one caller-supplied identity, owned by the accessing fiber. Delegates to `ctx.agents.create()`. When a persistence backend is mounted, the session\'s durable identity and any seed are stored before publication.',
+        parameters: [{ name: 'id', description: 'shared agent/session identity.' }, { name: 'options', description: 'concrete loop options.' }, { name: 'meta', description: 'optional fresh-session workspace metadata.' }],
+        returns: 'the published running agent.',
+      },
+    ],
+  },
+  {
+    key: 'cursorAuth',
+    summary: 'Host service backing `ctx.remote.cursor`.',
+    description: 'Host service backing `ctx.remote.cursor`. Login writes `agent-loop-cursor/login`; logout deletes that record and does not revoke the minted key at Cursor.',
+    methods: [
+      {
+        signature: '@Remote async status(): Promise<CursorAuthStatus>',
+        description: 'Report whether an unexpired Cursor login is stored.',
+        parameters: [],
+        returns: 'login presence, email, expiry, and whether an attempt is running.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *login(signal: AbortSignal): AsyncIterable<CursorLoginEvent>',
+        description: 'Start Cursor SDK login and stream notices until the attempt settles.',
+        parameters: [{ name: 'signal', description: 'stream lifetime; aborting it withdraws the attempt.' }],
+        returns: 'notices, then the settlement.',
+      },
+      {
+        signature: '@Remote cancelLogin(): void',
+        description: 'Withdraw the running Cursor login attempt.',
+        parameters: [],
+      },
+      {
+        signature: '@Remote async logout(): Promise<void>',
+        description: 'Delete the stored Cursor login grant. The minted key stays valid at Cursor until it expires or is revoked from the Cursor dashboard.',
+        parameters: [],
+      },
+    ],
+  },
+  {
+    key: 'cursorModelDiscovery',
+    summary: 'Replaceable service returning models available to one Cursor API key.',
+    description: 'Replaceable service returning models available to one Cursor API key.',
+    methods: [
+      {
+        signature: 'listModels(apiKey: string): Promise<readonly SDKModel[]>',
+        description: 'Fetch available Cursor models for one API key.',
+        parameters: [{ name: 'apiKey', description: 'normalized Cursor API key.' }],
+        returns: 'models returned by Cursor.',
+      },
+    ],
+  },
+  {
+    key: 'cursorSdkLogin',
+    summary: 'Official SDK login, replaceable in tests.',
+    description: 'Official SDK login, replaceable in tests.',
+    methods: [
+      {
+        signature: 'login(options: { readonly signal: AbortSignal readonly onLoginUrl: (url: string) => void }): Promise<SdkLoginResult>',
+        description: 'Run the official Cursor SDK login without persisting `~/.cursor/sdk/auth.json`.',
+        parameters: [{ name: 'options', description: 'browser suppression, URL callback, and cancellation.' }],
+        returns: 'the minted key, optional email, and expiry.',
       },
     ],
   },
@@ -3500,6 +3580,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Describe every currently routable model for Host-generation selectors.',
         parameters: [],
         returns: 'provider-grouped models, the deployment default, and isolated provider failures.',
+      },
+    ],
+  },
+  {
+    key: 'networkProxy',
+    summary: 'Runtime outbound proxy configuration service and `networkProxy` Typert Remote namespace.',
+    description: 'Runtime outbound proxy configuration service and `networkProxy` Typert Remote namespace.',
+    methods: [
+      {
+        signature: '@Remote status(): NetworkProxyStatus',
+        description: 'Read the redacted active outbound proxy status and launch-environment baseline.',
+        parameters: [],
+        returns: 'current mode, active proxy routing, and non-fatal diagnostics.',
+      },
+      {
+        signature: '@Remote async test(request: NetworkProxyTestRequest): Promise<NetworkProxyTestResponse>',
+        description: 'Test outbound connectivity to the configured probe endpoint using draft proxy settings without mutating the active process-wide proxy policy.',
+        parameters: [{ name: 'request', description: 'draft mode, proxy URL, and bypass list to evaluate.' }],
+        returns: 'handshake latency, negotiated ALPN protocol, or a redacted failure summary.',
       },
     ],
   },
@@ -7044,6 +7143,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'name', description: 'the configured `servers` key or registered name.' }, { name: 'status', description: 'the status now current for that server.' }],
   },
   {
+    name: 'networkProxy/status-changed',
+    mode: 'emit',
+    signature: '\'networkProxy/status-changed\'(): void',
+    summary: 'Emitted after the network proxy plugin applies or updates the process-wide proxy policy.',
+    description: 'Emitted after the network proxy plugin applies or updates the process-wide proxy policy.',
+    parameters: [],
+  },
+  {
     name: 'permission-presets/catalog-changed',
     mode: 'emit',
     signature: '\'permission-presets/catalog-changed\'(): void',
@@ -8526,6 +8633,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CuaSystemPermissionState',
     declaration: 'export type CuaSystemPermissionState = {\n    platform: \'darwin\';\n    accessibility: boolean;\n    screenRecording: boolean;\n    helper: CuaPermissionProcess;\n    parent: CuaPermissionProcess;\n    launchApplication?: {\n        name: string;\n        path: string;\n        icon?: string | undefined;\n    } | undefined;\n} | {\n    platform: \'windows\';\n    sessionLocked: boolean | null;\n    captureAvailable: boolean;\n    elevated: boolean;\n    helper: Omit<CuaPermissionProcess, \'pid\'>;\n};',
+  },
+  {
+    name: 'CursorAuthStatus',
+    declaration: 'export interface CursorAuthStatus {\n    loggedIn: boolean;\n    email?: string;\n    expiresAt?: number;\n    inFlight: boolean;\n}',
+  },
+  {
+    name: 'CursorLoginEvent',
+    declaration: 'export type CursorLoginEvent = {\n    readonly type: \'notice\';\n    readonly message: string;\n    readonly url?: string;\n    readonly code?: string;\n} | {\n    readonly type: \'settled\';\n    readonly status: \'authorized\' | \'cancelled\';\n};',
   },
   {
     name: 'CustomServersList',
@@ -10752,6 +10867,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type NativePrepare = Pick<z.infer<typeof Prepare>, \'pointer\'>;',
   },
   {
+    name: 'NetworkProxyMode',
+    declaration: 'export type NetworkProxyMode = \'env\' | \'custom\' | \'direct\';',
+  },
+  {
+    name: 'NetworkProxyStatus',
+    declaration: 'export interface NetworkProxyStatus {\n    readonly mode: NetworkProxyMode;\n    readonly activeSource: \'env\' | \'config\' | \'none\';\n    readonly effectiveHttpProxy?: string;\n    readonly effectiveHttpsProxy?: string;\n    readonly effectiveNoProxy: string;\n    readonly launchEnvProxy?: string;\n    readonly probeUrl: string;\n    readonly diagnostics: readonly string[];\n}',
+  },
+  {
+    name: 'NetworkProxyTestRequest',
+    declaration: 'export interface NetworkProxyTestRequest {\n    readonly mode: NetworkProxyMode;\n    readonly proxyUrl?: string;\n    readonly noProxy?: string;\n}',
+  },
+  {
+    name: 'NetworkProxyTestResponse',
+    declaration: 'export interface NetworkProxyTestResponse {\n    readonly ok: boolean;\n    readonly latencyMs: number;\n    readonly targetHost: string;\n    readonly viaProxy?: string;\n    readonly alpnProtocol?: string;\n    readonly errorCode?: string;\n    readonly errorMessage?: string;\n}',
+  },
+  {
     name: 'NormalRetryPolicyConfig',
     declaration: 'export interface NormalRetryPolicyConfig {\n    mode: \'normal\';\n    maxRetries?: number;\n    retryableCodes?: string[];\n    backoff?: BackoffConfig;\n}',
   },
@@ -11582,6 +11713,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ResolvedCredential',
     declaration: 'export interface ResolvedCredential {\n    value: string;\n    source: string;\n}',
+  },
+  {
+    name: 'ResolvedCursorConfig',
+    declaration: 'export interface ResolvedCursorConfig extends Omit<Config, \'defaultCwd\' | \'mcpServers\' | \'bindingFallbackPath\'> {\n    defaultCwd: string | undefined;\n    mcpServers: Record<string, unknown> | undefined;\n    bindingFallbackPath: string | undefined;\n}',
   },
   {
     name: 'ResolvedNormalRetryPolicy',
@@ -12825,7 +12960,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SkillSource',
-    declaration: 'export type SkillSource = \'project-dsh\' | \'project-agents\' | \'runtime\' | \'user-dsh\' | \'user-agents\' | \'custom\' | \'bundled\' | (string & {});',
+    declaration: 'export type SkillSource = \'project-dsh\' | \'project-agents\' | \'project-custom\' | \'runtime\' | \'user-dsh\' | \'user-agents\' | \'custom\' | \'bundled\' | (string & {});',
   },
   {
     name: 'SkillSummary',

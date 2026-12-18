@@ -4,6 +4,7 @@
  * @module @deepseek-ai/dsh-agent-loop-cursor/config
  */
 
+import type { Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -130,13 +131,29 @@ const DEFAULT_REASONING_EFFORTS: CursorReasoningEffortConfig[] = [
   { id: 'high', name: 'High' },
 ]
 
+/** Plain catalog options accepted before Cordis wraps volatile fields. */
+export interface ModelCatalogOptions {
+  /** Provider route this catalog registers. */
+  provider: string
+  /** Provider label shown by model selectors. */
+  displayName: string
+  /** Credential reference used when dynamic discovery is enabled. */
+  apiKeyEnv: string
+  /** Whether to query `Cursor.models.list()` when a key is available. */
+  dynamicDiscovery: boolean
+  /** Cache TTL in milliseconds for discovered models; `0` disables caching. */
+  discoveryCacheTtlMs: number
+  /** Static fallback models in selector order. */
+  models: CursorModelCatalogEntry[]
+}
+
 /** Schemastery schema for the virtual model catalog plugin. */
-export const modelCatalogConfigSchema: z<ModelCatalogSettings> = z.object({
+export const modelCatalogConfigSchema = z.object({
   provider: z.string().min(1).default(CURSOR_PROVIDER_ID)
     .description('Provider route this catalog registers.'),
   displayName: z.string().min(1).default('Cursor SDK')
     .description('Provider label shown by model selectors.'),
-  apiKeyEnv: z.string().min(1).default('CURSOR_API_KEY')
+  apiKeyEnv: z.string().role('credential-ref').min(1).default('CURSOR_API_KEY').volatile()
     .description('Credential reference used for optional dynamic model discovery.'),
   dynamicDiscovery: z.boolean().default(true)
     .description('Query Cursor.models.list() when a Cursor API key is available, falling back to static models.'),
@@ -192,7 +209,7 @@ export interface ModelCatalogSettings {
   /** Provider label shown by model selectors. */
   displayName: string
   /** Credential reference used when dynamic discovery is enabled. */
-  apiKeyEnv: string
+  apiKeyEnv: Volatile<string>
   /** Whether to query `Cursor.models.list()` when a key is available. */
   dynamicDiscovery: boolean
   /** Cache TTL in milliseconds for discovered models; `0` disables caching. */

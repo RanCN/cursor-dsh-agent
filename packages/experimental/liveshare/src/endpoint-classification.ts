@@ -127,8 +127,13 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'sessionStatus/follow': 'owner-only', // owner reading reminders
   'sessionStatus/mark': 'owner-only', // owner reading reminders
   'credentials/describe': 'owner-only', // owner credentials; secrets never reach a reader
+  'credentials/describeRecord': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/set': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/unset': 'owner-only', // owner credentials; secrets never reach a reader
+  'cursor/cancelLogin': 'owner-only', // owner Cursor sign-in; the served page never reads it
+  'cursor/login': 'owner-only', // owner Cursor sign-in; the served page never reads it
+  'cursor/logout': 'owner-only', // owner Cursor sign-in; the served page never reads it
+  'cursor/status': 'owner-only', // owner Cursor sign-in; the served page never reads it
   'settings/describe': 'owner-only', // owner settings
   'settings/mutate': 'owner-only', // owner settings
   'settings/openSettingsDocument': 'owner-only', // owner settings

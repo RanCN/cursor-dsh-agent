@@ -34,7 +34,7 @@ kind: "package-bundle"
 
 自定义 profile 可以列出同样的层。`dsh --profile cursor-headless --dump-config` 展示组装后的行；Cursor 驱动器行为 `agent-loop-cursor`，目录行为 `llm-cursor-catalog`。patch 会整块替换 `config`，因此调整驱动器参数的用户 patch 必须重述它修改的全部字段。
 
-该层禁用 `agent-loop`、`cli-account`、`deepseek-account`、`deepseek-auth`、`deepseek-llm-api-extensions`、`llm-deepseek`、`llm-deepseek-account`、`llm-retry`、`plugin-package-inventory-deepseek`、`session-log-deepseek`、`session-title-llm`、`compaction-basic`、`command-compact`、`web-search-deepseek` 与 `web-deepseek-api`。会话标题回退到截断式 `session-title` 行，上下文压缩由 Cursor 负责。
+该层禁用 `agent-loop`、`cli-account`、`deepseek-account`、`deepseek-auth`、`deepseek-llm-api-extensions`、`llm-deepseek`、`llm-deepseek-account`、`llm-pi-ai`、`llm-retry`、`plugin-package-inventory-deepseek`、`session-log-deepseek`、`session-title-llm`、`compaction-basic`、`command-compact`、`web-search-deepseek` 与 `web-deepseek-api`。会话标题回退到截断式 `session-title` 行，上下文压缩由 Cursor 负责。`llm-pi-ai` 保持禁用，直到后续组合真正驱动 OpenAI 路由。
 
 -----
 
@@ -46,7 +46,8 @@ kind: "package-bundle"
 | 行 | 用途 |
 |---|---|
 | `llm-cursor-catalog` | 通过 `@deepseek-ai/dsh-agent-loop-cursor/model-catalog` 注册 `cursor-sdk` provider 路由及其选择器模型。 |
-| `agent-loop-cursor` | 注册 `ctx.cursorAgentLoop` 与 `ctx.agents` 唯一的工厂；每次运行解析 `CURSOR_API_KEY`。 |
+| `cursor-auth` | 通过 `@deepseek-ai/dsh-agent-loop-cursor/auth` 注册 Cursor 登录 flow 与 `cursor` Remote。`credentials` 或 `authorization` 被禁用时该行保持 pending。 |
+| `agent-loop-cursor` | 注册 `ctx.cursorAgentLoop` 与 `ctx.agents` 唯一的工厂；每次运行解析已保存密钥、登录记录或 `CURSOR_API_KEY`。 |
 
 目录中的模型 id 是选择器元数据。列表之外的模型 id 仍可解析，因此新 Cursor 模型可以在此包列出之前被选择。Cursor SDK 在运行时校验 id。
 

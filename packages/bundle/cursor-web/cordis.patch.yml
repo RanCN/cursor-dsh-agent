@@ -41,6 +41,9 @@
     # Browser switch inside the composer model menu for Cursor models supporting `fast`.
     - id: ui-cursor-fast
       name: '@deepseek-ai/dsh-client-ui-cursor-fast'
+    # Cursor login extras on the Models card and the first-run credential dialog.
+    - id: ui-settings-cursor
+      name: '@deepseek-ai/dsh-client-ui-settings-cursor'
     # Dedicated Network proxy section in Settings, probing Cursor's RPC endpoint.
     - id: network-proxy
       name: '@deepseek-ai/dsh-client-ui-settings-network-proxy'

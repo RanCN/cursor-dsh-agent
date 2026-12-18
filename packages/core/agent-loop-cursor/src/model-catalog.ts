@@ -9,8 +9,11 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
+import type {} from '@deepseek-ai/dsh-settings'
 import type { SDKModel } from '@cursor/sdk'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { credentialRef, isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import { onProxyPolicyChange } from '@deepseek-ai/dsh-http-proxy'
 import {
   LlmAdapter,
@@ -39,6 +42,7 @@ import {
   type CursorModelParameterResolver,
   type CursorModelSelectionSpec,
 } from './cursor-client.ts'
+import { CURSOR_LOGIN_KEY } from './login-record.ts'
 
 /** Schemastery schema for this plugin's configuration. */
 export const Config: typeof modelCatalogConfigSchema = modelCatalogConfigSchema
@@ -445,9 +449,9 @@ class CursorModelCatalogAdapter extends LlmAdapter implements CursorModelParamet
   private async fetchCatalogEntries(now: number): Promise<readonly ResolvedCatalogModel[]> {
     let apiKey: string
     try {
-      apiKey = await resolveCursorApiKey(this.ctx, this.settings.apiKeyEnv)
+      apiKey = await resolveCursorApiKey(this.ctx, this.settings.apiKeyEnv.get())
     } catch (_missingKey: unknown) {
-      // Unauthenticated browsing (before the user exports CURSOR_API_KEY) falls back to static models.
+      // Unauthenticated browsing falls back to static models until a key or login is available.
       return this.staticEntries
     }
     try {
@@ -495,6 +499,17 @@ const defaultModelDiscovery: CursorModelDiscovery = {
  * @param config - validated catalog settings.
  */
 export function apply(ctx: Context, config: ModelCatalogSettings): void {
+  const apiKeyEnv = config.apiKeyEnv.get()
+  if (!isCredentialRefName(apiKeyEnv)) {
+    throw new LlmError(
+      `cursor model catalog: apiKeyEnv ${JSON.stringify(apiKeyEnv)} is not a valid credential reference name`,
+      'INVALID_CONFIG',
+    )
+  }
+  ctx.inject(['settings'], (child) => {
+    child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
+  })
+  const settingsNs = ctx.fiber.entry?.options.id ?? name
   const discover = ctx.get(CURSOR_MODEL_DISCOVERY_KEY) ?? defaultModelDiscovery
   const adapter = new CursorModelCatalogAdapter(ctx, config, discover)
   ctx.provide(CURSOR_MODEL_PARAM_RESOLVER_KEY, adapter)
@@ -503,8 +518,24 @@ export function apply(ctx: Context, config: ModelCatalogSettings): void {
     'llmCursorCatalog.register()',
   )
   ctx.effect(
+    () => ctx.llm.registerConfigurableProviders([{
+      provider: config.provider,
+      displayName: config.displayName,
+      settingsNs,
+      settingsPath: [],
+      nativeAuth: { env: [apiKeyEnv], oauth: true },
+    }]),
+    'llmCursorCatalog.directory()',
+  )
+  ctx.effect(
     () => onProxyPolicyChange(() => { adapter.invalidateDiscoveryCache() }),
     'llmCursorCatalog.proxyChange()',
   )
+  ctx.on('credentials/reference-updated', (ref) => {
+    if (ref === credentialRef(config.apiKeyEnv.get())) adapter.invalidateDiscoveryCache()
+  })
+  ctx.on('credentials/record-updated', (key) => {
+    if (key === CURSOR_LOGIN_KEY) adapter.invalidateDiscoveryCache()
+  })
   adapter.prefetch()
 }

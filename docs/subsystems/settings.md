@@ -49,6 +49,30 @@ Global model selection API over the LLM registry and the configured Agent defaul
 
 Source: [`packages/api/settings-controller/src/models.ts`](../../packages/api/settings-controller/src/models.ts)
 
+<a id="ctxnetworkproxy--networkproxyservice"></a>
+
+### `ctx.networkProxy` — `NetworkProxyService`
+
+Runtime outbound proxy configuration service and `networkProxy` Typert Remote namespace.
+
+```ts cordis-catalog
+/**
+ * Read the redacted active outbound proxy status and launch-environment baseline.
+ * @returns current mode, active proxy routing, and non-fatal diagnostics.
+ */
+@Remote status(): NetworkProxyStatus
+
+/**
+ * Test outbound connectivity to the configured probe endpoint using draft proxy settings
+ * without mutating the active process-wide proxy policy.
+ * @param request - draft mode, proxy URL, and bypass list to evaluate.
+ * @returns handshake latency, negotiated ALPN protocol, or a redacted failure summary.
+ */
+@Remote async test(request: NetworkProxyTestRequest): Promise<NetworkProxyTestResponse>
+```
+
+Source: [`packages/client/ui-settings-network-proxy/src/index.ts`](../../packages/client/ui-settings-network-proxy/src/index.ts)
+
 <a id="ctxsettings--settingsforms"></a>
 
 ### `ctx.settings` — `SettingsForms`
@@ -156,6 +180,26 @@ Host service backing the generated `ctx.remote.settings` namespace. Every remote
 ```
 
 Source: [`packages/api/settings-controller/src/index.ts`](../../packages/api/settings-controller/src/index.ts)
+
+<a id="networkproxy-events"></a>
+
+### `networkProxy/*` events
+
+<a id="networkproxystatus-changed--emit"></a>
+
+#### `networkProxy/status-changed` — emit
+
+Emitted after the network proxy plugin applies or updates the process-wide proxy policy.
+
+```ts cordis-catalog
+/**
+ * Emitted after the network proxy plugin applies or updates the process-wide proxy policy.
+ * @mode emit
+ */
+'networkProxy/status-changed'(): void
+```
+
+Source: [`packages/client/ui-settings-network-proxy/src/types.ts`](../../packages/client/ui-settings-network-proxy/src/types.ts)
 
 <a id="settings-events"></a>
 

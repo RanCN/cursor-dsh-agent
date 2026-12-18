@@ -34,7 +34,7 @@ The shipped templates declare the order:
 
 A custom profile may list the same layers. `dsh --profile cursor-headless --dump-config` shows the assembled rows; the Cursor loop row is `agent-loop-cursor` and the catalog row is `llm-cursor-catalog`. The patch replaces whole `config` objects, so a user patch that retunes the loop restates every field it changes.
 
-The layer disables `agent-loop`, `cli-account`, `deepseek-account`, `deepseek-auth`, `deepseek-llm-api-extensions`, `llm-deepseek`, `llm-deepseek-account`, `llm-retry`, `plugin-package-inventory-deepseek`, `session-log-deepseek`, `session-title-llm`, `compaction-basic`, `command-compact`, `web-search-deepseek`, and `web-deepseek-api`. Session titles fall back to the truncating `session-title` row, and Cursor owns context compaction.
+The layer disables `agent-loop`, `cli-account`, `deepseek-account`, `deepseek-auth`, `deepseek-llm-api-extensions`, `llm-deepseek`, `llm-deepseek-account`, `llm-pi-ai`, `llm-retry`, `plugin-package-inventory-deepseek`, `session-log-deepseek`, `session-title-llm`, `compaction-basic`, `command-compact`, `web-search-deepseek`, and `web-deepseek-api`. Session titles fall back to the truncating `session-title` row, and Cursor owns context compaction. `llm-pi-ai` stays disabled until a later composition actually drives an OpenAI route.
 
 -----
 
@@ -46,7 +46,8 @@ The bundle has no runtime module; its substance is `cordis.patch.yml`. Inserted 
 | Row | Purpose |
 |---|---|
 | `llm-cursor-catalog` | Registers the `cursor-sdk` provider route and its selector models through `@deepseek-ai/dsh-agent-loop-cursor/model-catalog`. |
-| `agent-loop-cursor` | Registers `ctx.cursorAgentLoop` and the single `ctx.agents` factory; resolves `CURSOR_API_KEY` per run. |
+| `cursor-auth` | Registers the Cursor login flow and `cursor` Remote through `@deepseek-ai/dsh-agent-loop-cursor/auth`. The row stays pending when `credentials` or `authorization` is disabled. |
+| `agent-loop-cursor` | Registers `ctx.cursorAgentLoop` and the single `ctx.agents` factory; resolves a stored key, login grant, or `CURSOR_API_KEY` per run. |
 
 Model ids in the catalog are selector metadata. A model id outside the list still resolves, so a new Cursor model can be selected before this bundle lists it. The Cursor SDK validates the id at run time.
 

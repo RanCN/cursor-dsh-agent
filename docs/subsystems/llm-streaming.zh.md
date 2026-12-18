@@ -1005,6 +1005,23 @@ declare abstract class LlmAdapter {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxcursormodeldiscovery--cursormodeldiscovery"></a>
+
+### `ctx.cursorModelDiscovery` — `CursorModelDiscovery`
+
+Replaceable service returning models available to one Cursor API key.
+
+```ts cordis-catalog
+/**
+ * Fetch available Cursor models for one API key.
+ * @param apiKey - normalized Cursor API key.
+ * @returns models returned by Cursor.
+ */
+listModels(apiKey: string): Promise<readonly SDKModel[]>
+```
+
+Source: [`packages/core/agent-loop-cursor/src/model-catalog.ts`](../../packages/core/agent-loop-cursor/src/model-catalog.ts)
+
 <a id="ctxdeepseekllmapiextensions--deepseekllmapiextensionregistry"></a>
 
 ### `ctx.deepseekLlmApiExtensions` — `DeepSeekLlmApiExtensionRegistry`

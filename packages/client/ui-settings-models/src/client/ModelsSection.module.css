@@ -659,6 +659,18 @@
   line-height: 18px;
 }
 
+.cursorModelList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+
 .modelList {
   --model-row-gap: 12px;
   container-type: inline-size;

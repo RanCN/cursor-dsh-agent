@@ -107,6 +107,7 @@ const NAMESPACES = [
 
 function api(overrides: {
   accountAvailable?: boolean
+  groups?: readonly { readonly id: string; readonly models: readonly { readonly id: string; readonly name: string }[] }[]
   providers?: () => Promise<RpcResponse<{ providers: typeof DIRECTORY }>>
   describeSettings?: () => Promise<RemoteAnswer<{ writable: boolean; hasDocument: boolean; namespaces: SettingsNamespaceView[] }>>
   describeCredentials?: (refs: readonly string[]) => Promise<RemoteAnswer<Record<string, unknown>>>
@@ -131,8 +132,8 @@ function api(overrides: {
       : remoteFail(response.result.error.message)
   }
   const face = {
-    models: { catalog: async () => remoteOk({ groups: overrides.accountAvailable
-      ? [{ id: 'deepseek-account', models: [{ id: 'deepseek-flash' }] }] : [] }) },
+    models: { catalog: async () => remoteOk({ groups: overrides.groups ?? (overrides.accountAvailable
+      ? [{ id: 'deepseek-account', models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }] }] : []) }) },
     llm: {
       listProviders: () => mapProviderBatch(rows => rows
         .filter(row => row.active)
@@ -577,6 +578,20 @@ describe('edge joins', () => {
   })
 })
 
+
+it('copies the live Cursor catalog onto the Cursor row', async () => {
+  const { ctx, mirror } = api({
+    groups: [{ id: 'cursor-sdk', models: [{ id: 'composer-2.5', name: 'Composer 2.5' }] }],
+    providers: async () => ok({ providers: [{
+      provider: 'cursor-sdk', displayName: 'Cursor SDK', settingsNs: 'llm-cursor-catalog', settingsPath: [], active: true,
+    }] }),
+  })
+  const store = new ModelsSettingsStore(ctx, settingsSchema, mirror)
+  await store.load()
+  expect(store.store.getSnapshot().rows[0]?.catalogModels).toEqual([
+    { id: 'composer-2.5', name: 'Composer 2.5' },
+  ])
+})
 
 it.each([false, true])('uses account availability without asking for an API key: %s', async (accountAvailable) => {
   const { ctx, mirror, seenRefs } = api({ accountAvailable, providers: async () => ok({ providers: [{

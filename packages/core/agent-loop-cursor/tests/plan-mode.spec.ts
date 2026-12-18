@@ -209,6 +209,28 @@ describe('cursor tool invocation normalization', () => {
       source: 'cursor-create-plan',
     }])
   })
+
+  it('keeps completed createPlan arguments on the mirrored tool-end event', () => {
+    const rawEvents = toRawEvents({
+      type: 'tool_call',
+      agent_id: 'a1',
+      run_id: 'r1',
+      call_id: 'call-cp',
+      name: 'createPlan',
+      status: 'completed',
+      args: { plan: '# Ship it\n\n1. Do A' },
+      result: {},
+    })
+    expect(rawEvents).toEqual([{
+      type: 'tool-end',
+      callId: 'call-cp',
+      name: EXIT_PLAN_MODE_TOOL,
+      result: {},
+      isError: false,
+      args: { plan: '# Ship it\n\n1. Do A' },
+      source: 'cursor-create-plan',
+    }])
+  })
 })
 
 describe('withStallTimeout interactive wait suspension', () => {
@@ -450,6 +472,112 @@ describe('cursor agent loop plan mode', () => {
 
     const events = await assertValidV4Log(agent.session)
     expect(eventOf(events, 'plan/mode').map(event => event.data.active)).toEqual([true, false])
+    await ctx.fiber.dispose()
+  })
+
+  it('logs the complete createPlan markdown when the first start carries an empty plan', async () => {
+    const backend = new PlanScriptedBackend()
+    const plan = '# Streamed Plan\n\n1. Keep the full markdown.'
+    backend.scripts.push({
+      run: async function* () {
+        yield {
+          type: 'tool-start',
+          callId: 'call-cp-empty',
+          name: EXIT_PLAN_MODE_TOOL,
+          args: { plan: '' },
+          source: 'cursor-create-plan',
+        }
+        yield {
+          type: 'tool-start',
+          callId: 'call-cp-empty',
+          name: EXIT_PLAN_MODE_TOOL,
+          args: { plan },
+          source: 'cursor-create-plan',
+        }
+        yield {
+          type: 'tool-end',
+          callId: 'call-cp-empty',
+          name: EXIT_PLAN_MODE_TOOL,
+          result: {},
+          isError: false,
+          source: 'cursor-create-plan',
+        }
+      },
+    })
+    backend.scripts.push({
+      run: async function* () {
+        yield { type: 'text', text: 'Executed streamed plan.' }
+      },
+    })
+
+    const ctx = await harness(backend)
+    ctx.on('user-questions/request', async (request): Promise<AskUserQuestionAnswer> => {
+      expect(request.questions[0]?.detail).toBe(plan)
+      expect(request.questions[0]?.intent).toMatchObject({
+        kind: 'plan-review',
+        callId: 'call-cp-empty',
+      })
+      return { answers: [{ id: 'plan-review', selected: ['Approve'] }] }
+    })
+
+    const agent = await createAgent(ctx)
+    agent.session.append('plan/mode', { active: true })
+    const idle = waitForIdle(ctx, agent)
+    sendPrompt(agent, 'plan via streamed createPlan')
+    await idle
+
+    const events = await assertValidV4Log(agent.session)
+    const toolCalls = eventOf(events, 'tool/call').filter(event => event.data.name === EXIT_PLAN_MODE_TOOL)
+    expect(toolCalls).toHaveLength(1)
+    expect(JSON.parse(toolCalls[0]!.data.arguments)).toEqual({ plan })
+    await ctx.fiber.dispose()
+  })
+
+  it('logs createPlan markdown from the completed event when earlier starts were empty', async () => {
+    const backend = new PlanScriptedBackend()
+    const plan = '# Completed Plan\n\n1. Recover args at tool end.'
+    backend.scripts.push({
+      run: async function* () {
+        yield {
+          type: 'tool-start',
+          callId: 'call-cp-end',
+          name: EXIT_PLAN_MODE_TOOL,
+          args: { plan: '' },
+          source: 'cursor-create-plan',
+        }
+        yield {
+          type: 'tool-end',
+          callId: 'call-cp-end',
+          name: EXIT_PLAN_MODE_TOOL,
+          result: {},
+          isError: false,
+          args: { plan },
+          source: 'cursor-create-plan',
+        }
+      },
+    })
+    backend.scripts.push({
+      run: async function* () {
+        yield { type: 'text', text: 'Executed completed plan.' }
+      },
+    })
+
+    const ctx = await harness(backend)
+    ctx.on('user-questions/request', async (request): Promise<AskUserQuestionAnswer> => {
+      expect(request.questions[0]?.detail).toBe(plan)
+      return { answers: [{ id: 'plan-review', selected: ['Approve'] }] }
+    })
+
+    const agent = await createAgent(ctx)
+    agent.session.append('plan/mode', { active: true })
+    const idle = waitForIdle(ctx, agent)
+    sendPrompt(agent, 'plan via completed createPlan args')
+    await idle
+
+    const events = await assertValidV4Log(agent.session)
+    const toolCalls = eventOf(events, 'tool/call').filter(event => event.data.name === EXIT_PLAN_MODE_TOOL)
+    expect(toolCalls).toHaveLength(1)
+    expect(JSON.parse(toolCalls[0]!.data.arguments)).toEqual({ plan })
     await ctx.fiber.dispose()
   })
 

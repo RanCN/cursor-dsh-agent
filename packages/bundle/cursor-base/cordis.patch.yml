@@ -27,6 +27,9 @@
 - id: llm-deepseek-account
   disabled: true
 
+- id: llm-pi-ai
+  disabled: true
+
 - id: llm-retry
   disabled: true
 
@@ -104,6 +107,9 @@
                 name: Medium
               - id: high
                 name: High
+
+    - id: cursor-auth
+      name: '@deepseek-ai/dsh-agent-loop-cursor/auth'
 
     - id: agent-loop-cursor
       name: '@deepseek-ai/dsh-agent-loop-cursor'

@@ -131,6 +131,8 @@ export interface ProviderRow {
   derivedCredential?: CredentialInfo
   /** Redacted checks for named or native references; absent when their read failed. */
   credentialChecks?: Readonly<Record<string, CredentialInfo>>
+  /** Live catalog names for a Cursor route; the editor lists them and does not write them. */
+  catalogModels?: readonly { readonly id: string; readonly name: string }[]
 }
 
 /** Page snapshot. */
@@ -301,11 +303,17 @@ export class ModelsSettingsStore {
         credential: undefined,
       }
     })
-    if (rows.some(row => row.entry.provider === 'deepseek-account')) {
+    if (rows.some(row => row.entry.provider === 'deepseek-account' || row.adapterNs === 'llm-cursor-catalog')) {
       const catalog = await this.ctx.remote.models.catalog()
       for (const row of rows) {
         if (row.entry.provider === 'deepseek-account') row.accountAvailable = catalog.ok
           && catalog.value.groups.some(group => group.id === 'deepseek-account' && group.models.length > 0)
+        if (row.adapterNs === 'llm-cursor-catalog' && catalog.ok) {
+          const group = catalog.value.groups.find(candidate => candidate.id === row.entry.provider)
+          if (group !== undefined) {
+            row.catalogModels = group.models.map(model => ({ id: model.id, name: model.name }))
+          }
+        }
       }
     }
     const refs = [...new Set(rows.filter(row => row.entry.provider !== 'deepseek-account').flatMap(row =>

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials'
 import {
   loadProjectStdioMcpServers,
   parseMcpServers,
@@ -11,8 +12,36 @@ import {
   resolveSdkMcpServers,
 } from '../src/cursor-client.ts'
 import { cursorLoopConfigSchema, resolveCursorConfig, type Config } from '../src/config.ts'
+import { CURSOR_LOGIN_KEY } from '../src/login-record.ts'
+import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 
 const ENV = 'TEST_CURSOR_API_KEY'
+
+/** Memory provider whose named reference reports as an ambient environment value. */
+class AmbientEnvCredentials extends MemoryCredentials {
+  private readonly envRef: CredentialRef
+  private readonly envValue: string
+
+  constructor(ctx: Context, config: { env: string; value: string }) {
+    super(ctx)
+    this.envRef = credentialRef(config.env)
+    this.envValue = config.value
+  }
+
+  override describe(ref: CredentialRef): Promise<CredentialInfo> {
+    if (ref === this.envRef) {
+      return Promise.resolve({ configured: true, source: 'env', writable: true })
+    }
+    return super.describe(ref)
+  }
+
+  override resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
+    if (ref === this.envRef) {
+      return Promise.resolve({ value: this.envValue, source: 'env' })
+    }
+    return super.resolve(ref)
+  }
+}
 
 /** A complete loop configuration before per-test overrides. */
 function baseConfig(): Config {
@@ -37,10 +66,38 @@ describe('Cursor API key resolution', () => {
   it('CC-01 prefers the mounted credentials service over the process environment', async () => {
     process.env[ENV] = 'from-env'
     const ctx = new Context()
-    ctx.provide('credentials', {
-      resolve: async (ref: unknown) => ref === credentialRef(ENV) ? { value: 'from-credentials' } : undefined,
-    } as never)
+    await ctx.plugin(MemoryCredentials, { [ENV]: 'from-credentials' })
     await expect(resolveCursorApiKey(ctx, ENV)).resolves.toBe('from-credentials')
+  })
+
+  it('prefers a stored file key over an unexpired login grant', async () => {
+    const ctx = new Context()
+    await ctx.plugin(MemoryCredentials, { [ENV]: 'from-file' })
+    await ctx.credentials.modifyRecord(CURSOR_LOGIN_KEY, async () => ({
+      kind: 'grant',
+      payload: { apiKey: 'from-login', expiresAt: Date.now() + 60_000 },
+    }))
+    await expect(resolveCursorApiKey(ctx, ENV)).resolves.toBe('from-file')
+  })
+
+  it('prefers an unexpired login grant over an ambient environment key', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AmbientEnvCredentials, { env: ENV, value: 'from-env' })
+    await ctx.credentials.modifyRecord(CURSOR_LOGIN_KEY, async () => ({
+      kind: 'grant',
+      payload: { apiKey: 'from-login', expiresAt: Date.now() + 60_000 },
+    }))
+    await expect(resolveCursorApiKey(ctx, ENV)).resolves.toBe('from-login')
+  })
+
+  it('ignores an expired login grant and falls through to the environment', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AmbientEnvCredentials, { env: ENV, value: 'from-env' })
+    await ctx.credentials.modifyRecord(CURSOR_LOGIN_KEY, async () => ({
+      kind: 'grant',
+      payload: { apiKey: 'from-login', expiresAt: Date.now() - 1 },
+    }))
+    await expect(resolveCursorApiKey(ctx, ENV)).resolves.toBe('from-env')
   })
 
   it('CC-02 falls back to the process environment without a credentials service', async () => {

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-cursor-web` is a patch layer over `@deepseek-ai/dsh-web-app` and `@deepseek-ai/dsh-cursor-base`. It disables the DeepSeek account settings card, account notifications, the default agent-loop settings card, and the DeepSeek chat importer, then sets the Web preset registry default to the `cursor` preset. Every other Web capability — conversation, model selector, tool cards, workspace changes, files, terminal, and document preview — stays mounted.
+`dsh-cursor-web` is a patch layer over `@deepseek-ai/dsh-web-app` and `@deepseek-ai/dsh-cursor-base`. It disables the DeepSeek account settings card, account notifications, the default agent-loop settings card, and the DeepSeek chat importer, then sets the Web preset registry default to the `cursor` preset. It also mounts the Cursor Models-card login extras and first-run credential dialog. Every other Web capability — conversation, model selector, tool cards, workspace changes, files, terminal, and document preview — stays mounted.
 
 ## Table of Contents
 
@@ -45,6 +45,7 @@ The bundle has no runtime module; its substance is `cordis.patch.yml` plus `pres
 | `agent-preset-registry` | Kept enabled with `default: cursor`. |
 | `preset-cursor` | Inserted declaration mounting `skill-filesystem` (for Web `/` skill completion) and `plan-mode` (for Web plan UI). |
 | `network-proxy` | Inserted declaration mounting `@deepseek-ai/dsh-client-ui-settings-network-proxy` (`probeUrl: https://api2.cursor.sh`) for outbound HTTP/HTTPS/HTTP2 proxy settings. |
+| `ui-settings-cursor` | Inserted declaration mounting `@deepseek-ai/dsh-client-ui-settings-cursor` for Cursor sign-in on the Models card and first-run onboarding. |
 
 The model selector keeps using the `cursor-sdk` catalog that `cursor-base` mounts, so the Cursor models appear without a DeepSeek provider.
 

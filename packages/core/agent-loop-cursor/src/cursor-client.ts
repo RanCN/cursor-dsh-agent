@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, normalizeApiKey, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
+import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { HarnessError, LlmError } from '@deepseek-ai/dsh-llm'
 import type { McpSkillsMode, SettingSource } from '@cursor/sdk'
 import {
@@ -37,6 +38,7 @@ import type {
   TokenUsage as SdkTokenUsage,
 } from '@cursor/sdk'
 import type { CursorCloudRepoConfig } from './config.ts'
+import { readUnexpiredCursorLogin } from './login-record.ts'
 
 /** Conversation mode accepted by `@cursor/sdk`. */
 export type CursorAgentMode = AgentModeOption
@@ -93,6 +95,8 @@ export type CursorRawEvent =
     readonly name: string
     readonly result: unknown
     readonly isError: boolean
+    /** Final tool arguments when the SDK completed event still carries them. */
+    readonly args?: unknown
     readonly source?: CursorToolSource
   }
   | { readonly type: 'usage'; readonly usage: CursorTokenUsage }
@@ -292,21 +296,16 @@ export class CursorAgentMissingError extends HarnessError {
   }
 }
 
+/** Ambient credential sources that rank below a stored file value and a login grant. */
+const AMBIENT_CREDENTIAL_SOURCES: ReadonlySet<string> = new Set(['env', 'project-env', 'user-env'])
+
 /**
- * Resolve the Cursor API key for one operation.
- * @param ctx - context providing the optional credentials service.
- * @param apiKeyEnv - credential reference name.
- * @returns the normalized API key.
- * @throws LlmError with code `AUTH` when the key is unset or malformed.
+ * Normalize one supplied Cursor API key or throw an AUTH diagnostic.
+ * @param raw - candidate key.
+ * @param apiKeyEnv - credential reference named in diagnostics.
+ * @returns the normalized key.
  */
-export async function resolveCursorApiKey(ctx: Context, apiKeyEnv: string): Promise<string> {
-  const raw = await resolveCredentialRef(ctx, credentialRef(apiKeyEnv))
-  if (raw === undefined) {
-    throw new LlmError(
-      `${apiKeyEnv} is not configured. Export ${apiKeyEnv} or save it in $DSH_HOME/.credentials.yaml.`,
-      'AUTH',
-    )
-  }
+function requireCursorApiKey(raw: string, apiKeyEnv: string): string {
   const checked = normalizeApiKey(raw)
   if (!checked.ok) {
     throw new LlmError(
@@ -317,6 +316,39 @@ export async function resolveCursorApiKey(ctx: Context, apiKeyEnv: string): Prom
     )
   }
   return checked.value
+}
+
+/**
+ * Resolve the Cursor API key for one operation.
+ *
+ * Order: a stored credential-file value, then an unexpired login grant, then
+ * the launch environment and `.env` files. Headless compositions without
+ * `ctx.credentials` keep the environment-only path.
+ * @param ctx - context providing the optional credentials service.
+ * @param apiKeyEnv - credential reference name.
+ * @returns the normalized API key.
+ * @throws LlmError with code `AUTH` when the key is unset or malformed.
+ */
+export async function resolveCursorApiKey(ctx: Context, apiKeyEnv: string): Promise<string> {
+  const ref = credentialRef(apiKeyEnv)
+  const credentials: CredentialProvider | undefined = ctx.get('credentials')
+  if (credentials !== undefined) {
+    const info = await credentials.describe(ref)
+    if (info.configured && (info.source === undefined || !AMBIENT_CREDENTIAL_SOURCES.has(info.source))) {
+      const stored = await credentials.resolve(ref)
+      if (stored !== undefined) return requireCursorApiKey(stored.value, apiKeyEnv)
+    }
+    const login = await readUnexpiredCursorLogin(credentials)
+    if (login !== undefined) return login.apiKey
+  }
+  const raw = await resolveCredentialRef(ctx, ref)
+  if (raw === undefined) {
+    throw new LlmError(
+      `${apiKeyEnv} is not configured. Save it on the Models page, sign in to Cursor, or export ${apiKeyEnv}.`,
+      'AUTH',
+    )
+  }
+  return requireCursorApiKey(raw, apiKeyEnv)
 }
 
 /** Normalize any failure at the Cursor boundary into a typed harness error. */
@@ -487,6 +519,7 @@ export function toRawEvents(message: SDKMessage): CursorRawEvent[] {
         name: normalized.name,
         result: message.result,
         isError: message.status === 'error',
+        ...message.args === undefined ? {} : { args: normalized.args },
         ...normalized.source === undefined ? {} : { source: normalized.source },
       }]
     }

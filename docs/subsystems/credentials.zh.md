@@ -247,6 +247,14 @@ Host service backing the generated `ctx.remote.credentials` namespace. It carrie
 @Remote async set(ref: string, value: string): Promise<void>
 
 /**
+ * Describe one stored record without returning its value.
+ * @param key - record address `<scope>/<id>`.
+ * @returns presence, discriminant, and writability.
+ * @throws RemoteError when the request is invalid or no credential provider is mounted.
+ */
+@Remote async describeRecord(key: string): Promise<CredentialRecordInfo>
+
+/**
  * Remove one reference from a configuration surface.
  * @param ref - reference name to remove.
  * @throws RemoteError when the request is invalid, no provider is mounted, or the provider refuses the write.
@@ -255,6 +263,57 @@ Host service backing the generated `ctx.remote.credentials` namespace. It carrie
 ```
 
 Source: [`packages/api/settings-controller/src/credentials.ts`](../../packages/api/settings-controller/src/credentials.ts)
+
+<a id="ctxcursorauth--cursorauth"></a>
+
+### `ctx.cursorAuth` — `CursorAuth`
+
+Host service backing `ctx.remote.cursor`. Login writes `agent-loop-cursor/login`; logout deletes that record and does not revoke the minted key at Cursor.
+
+```ts cordis-catalog
+/**
+ * Report whether an unexpired Cursor login is stored.
+ * @returns login presence, email, expiry, and whether an attempt is running.
+ */
+@Remote async status(): Promise<CursorAuthStatus>
+
+/**
+ * Start Cursor SDK login and stream notices until the attempt settles.
+ * @param signal - stream lifetime; aborting it withdraws the attempt.
+ * @returns notices, then the settlement.
+ */
+@Remote({ mode: 'stream' }) async *login(signal: AbortSignal): AsyncIterable<CursorLoginEvent>
+
+/**
+ * Withdraw the running Cursor login attempt.
+ */
+@Remote cancelLogin(): void
+
+/**
+ * Delete the stored Cursor login grant. The minted key stays valid at Cursor
+ * until it expires or is revoked from the Cursor dashboard.
+ */
+@Remote async logout(): Promise<void>
+```
+
+Source: [`packages/core/agent-loop-cursor/src/auth.ts`](../../packages/core/agent-loop-cursor/src/auth.ts)
+
+<a id="ctxcursorsdklogin--cursorsdklogin"></a>
+
+### `ctx.cursorSdkLogin` — `CursorSdkLogin`
+
+Official SDK login, replaceable in tests.
+
+```ts cordis-catalog
+/**
+ * Run the official Cursor SDK login without persisting `~/.cursor/sdk/auth.json`.
+ * @param options - browser suppression, URL callback, and cancellation.
+ * @returns the minted key, optional email, and expiry.
+ */
+login(options: { readonly signal: AbortSignal readonly onLoginUrl: (url: string) => void }): Promise<SdkLoginResult>
+```
+
+Source: [`packages/core/agent-loop-cursor/src/auth.ts`](../../packages/core/agent-loop-cursor/src/auth.ts)
 
 <a id="authorization-events"></a>
 

@@ -281,6 +281,16 @@ flowchart LR
   svc_agentLoop["ctx.agentLoop<br/>Concrete loop driver"]
   pkg_base["base"]
   pkg_sdk_minimal["sdk-minimal"]
+  pkg_agent_loop_cursor["agent-loop-cursor"]
+  svc_cursorAgentLoop["ctx.cursorAgentLoop<br/>Cursor SDK loop driver"]
+  pkg_cursor_base["cursor-base"]
+  svc_cursorAuth["ctx.cursorAuth<br/>Cursor login Remote"]
+  pkg_client_ui_settings_cursor["client-ui-settings-cursor"]
+  svc_cursorSdkLogin["ctx.cursorSdkLogin<br/>Replaceable Cursor SDK login"]
+  svc_cursorModelDiscovery["ctx.cursorModelDiscovery<br/>Replaceable Cursor model discovery"]
+  pkg_ui_settings_network_proxy["ui-settings-network-proxy"]
+  svc_networkProxy["ctx.networkProxy<br/>Runtime outbound proxy settings"]
+  pkg_client_ui_settings_network_proxy["client-ui-settings-network-proxy"]
   pkg_mcp_manager["mcp-manager"]
   svc_mcpManager["ctx.mcpManager<br/>Settings-driven MCP server fleet"]
   svc_mcpClientHost["ctx.mcpClientHost<br/>MCP client host for a server manager"]
@@ -393,6 +403,10 @@ flowchart LR
   pkg_agent --> svc_agents
   pkg_agent_default_model --> svc_agentDefaultModel
   pkg_agent_loop --> svc_agentLoop
+  pkg_agent_loop_cursor --> svc_cursorAgentLoop
+  pkg_agent_loop_cursor --> svc_cursorAuth
+  pkg_agent_loop_cursor --> svc_cursorModelDiscovery
+  pkg_agent_loop_cursor --> svc_cursorSdkLogin
   pkg_agent_preset_registry --> svc_agentPresets
   pkg_agent_team --> svc_agentTeams
   pkg_api_gateway --> svc_typertGateway
@@ -580,6 +594,7 @@ flowchart LR
   pkg_tool_subagent --> svc_subagentModelSelection
   pkg_tools --> svc_tools
   pkg_typert_registry --> svc_typert
+  pkg_ui_settings_network_proxy --> svc_networkProxy
   pkg_upstream_skills --> svc_upstreamSkills
   pkg_user_approval --> svc_approval
   pkg_user_questions --> svc_userQuestions
@@ -631,6 +646,8 @@ flowchart LR
   svc_cuaAccess --> pkg_cua
   svc_cuaCompanionLauncher --> pkg_app_cast
   svc_cuaPrograms --> pkg_cua_mcp
+  svc_cursorAgentLoop --> pkg_cursor_base
+  svc_cursorAuth --> pkg_client_ui_settings_cursor
   svc_deepseekAccount --> pkg_deepseek_auth
   svc_deepseekAccount --> pkg_llm_deepseek_account
   svc_deepseekAuth --> pkg_llm_deepseek_account
@@ -664,6 +681,7 @@ flowchart LR
   svc_lsp --> pkg_tool_lsp
   svc_mcpClientHost --> pkg_mcp_manager
   svc_mcpResources --> pkg_mcp_resources
+  svc_networkProxy --> pkg_client_ui_settings_network_proxy
   svc_officeKit --> pkg_client_ui_sidebar_documentpreview
   svc_officeKit --> pkg_tool_document
   svc_otel --> pkg_host_product_telemetry_otel
@@ -908,6 +926,11 @@ flowchart LR
 | `ctx.agents` | `core` | [`agent`](../packages/core/agent) | - | [`agent-loop`](../packages/core/agent-loop), [`acp`](../packages/acp/acp), [`subagent`](../packages/subagent/subagent) | - | 拥有实时 Agent 句柄、创建／恢复工厂 seam，以及进程本地的发起方传播。 |
 | `ctx.agentDefaultModel` | `core` | [`agent-default-model`](../packages/core/agent-default-model) | - | [`api-session-controller`](../packages/api/session-controller), [`headless`](../packages/bundle/headless) | - | Reads the default ModelSelection from volatile Config and saves selections through the profile editor. |
 | `ctx.agentLoop` | `bundle` | [`agent-loop`](../packages/core/agent-loop) | - | [`base`](../packages/bundle/base), [`sdk-minimal`](../packages/bundle/sdk-minimal) | - | 唯一的具体循环插件；扩展包依赖 dsh-agent 的事件和服务，而不依赖此包。 |
+| `ctx.cursorAgentLoop` | `bundle` | [`agent-loop-cursor`](../packages/core/agent-loop-cursor) | - | [`cursor-base`](../packages/bundle/cursor-base) | - | Cursor 组合的循环插件；它注册 Agent 工厂，并通过 Cursor SDK 驱动会话。 |
+| `ctx.cursorAuth` | `service` | [`agent-loop-cursor`](../packages/core/agent-loop-cursor) | - | [`client-ui-settings-cursor`](../packages/client/ui-settings-cursor) | - | 负责 Cursor SDK 登录、状态、取消和本地退出；铸出的密钥留在 Host。 |
+| `ctx.cursorSdkLogin` | `service` | [`agent-loop-cursor`](../packages/core/agent-loop-cursor) | - | - | - | 替换官方 Cursor SDK 登录实现的测试 seam。 |
+| `ctx.cursorModelDiscovery` | `service` | [`agent-loop-cursor`](../packages/core/agent-loop-cursor) | - | - | - | 为虚拟目录替换 Cursor.models.list() 的测试 seam。 |
+| `ctx.networkProxy` | `service` | `ui-settings-network-proxy` | - | [`client-ui-settings-network-proxy`](../packages/client/ui-settings-network-proxy) | - | 负责 volatile 出站代理配置和设置页连接探测。 |
 | `ctx.mcpManager` | `core` | [`mcp-manager`](../packages/mcp/mcp-manager) | - | - | - | 依据自身 volatile servers 配置对账 mcp-client 实例，聚合它们的连接状态，并向管理界面提供 restart 与 probe。 |
 | `ctx.mcpClientHost` | `service` | [`mcp-client`](../packages/mcp/mcp-client) | - | [`mcp-manager`](../packages/mcp/mcp-manager) | - | 管理器创建它来校验、挂载、探测和授权服务器，此外不使用 mcp-client 的任何值；其服务器运行在管理器之下。 |
 | `ctx.mcpAccounts` | `service` | [`mcp-account`](../packages/mcp/mcp-account) | - | - | - | 在插件页通过连接器账号注册表显示每个 MCP 连接器插件注册的 OAuth 服务器账号；页面的操作经由管理器执行。 |

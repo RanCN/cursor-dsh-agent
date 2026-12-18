@@ -49,6 +49,13 @@ describe('cursor model catalog', () => {
   it('MC-01 registers the provider route and its models', async () => {
     const { ctx } = await harness()
     expect(ctx.llm.listProviders()).toContainEqual({ id: 'cursor-sdk', name: 'Cursor SDK' })
+    expect(ctx.llm.listConfigurableProviders()).toContainEqual({
+      provider: 'cursor-sdk',
+      displayName: 'Cursor SDK',
+      settingsNs: 'llm-cursor-catalog',
+      settingsPath: [],
+      nativeAuth: { env: [ENV], oauth: true },
+    })
     const models = await ctx.llm.listModels('cursor-sdk')
     expect(models.map(model => model.id)).toEqual(['composer-2.5', 'gpt-5'])
     expect(models[0]?.inputModalities).toEqual(['text', 'image'])

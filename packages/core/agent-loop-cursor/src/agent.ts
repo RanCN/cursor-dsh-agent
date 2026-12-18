@@ -45,7 +45,9 @@ import {
   type CursorModelSelectionSpec,
   type CursorPromptImage,
   type CursorPromptInput,
+  type CursorRawEvent,
   type CursorRunHandle,
+  type CursorToolSource,
 } from './cursor-client.ts'
 import type { CursorSessionBindings } from './session-binding.ts'
 import { CursorLoopInbox, type InboxProjectionState } from './inbox.ts'
@@ -58,6 +60,7 @@ import {
   createPlanApprovedNotice,
   createPlanRevisionNotice,
   extractPlanArg,
+  isCreatePlanInvocation,
   runPlanReview,
   type CursorPlanState,
 } from './plan-mode.ts'
@@ -644,6 +647,13 @@ export class CursorLoopAgent implements Agent {
     }
     let fallbackCreatePlan: { readonly callId: ToolCallId; readonly plan: string } | undefined
     const loggedExitPlanCallIds = new Set<string>()
+    const heldCreatePlans = new Map<string, {
+      readonly callId: string
+      name: string
+      args: unknown
+      source?: CursorToolSource
+    }>()
+    const mirroredCreatePlanCallIds = new Set<string>()
     const customTools: CursorCustomTools | undefined = planActive && this.services.runtime === 'local'
       ? buildPlanModeCustomTools({
         ctx: this.loopCtx,
@@ -751,6 +761,102 @@ export class CursorLoopAgent implements Agent {
       debug: (message: string) => { this.ctx.logger.debug(`cursor agent loop: ${message}`) },
     })
 
+    const rememberCreatePlan = (callId: string, args: unknown): void => {
+      if (!planActive || planReviewState.handledInteractively) return
+      const extracted = extractPlanArg(args)
+      if (extracted === undefined) return
+      fallbackCreatePlan = { callId: asToolCallId(callId), plan: extracted }
+    }
+    const holdCreatePlan = (
+      callId: string,
+      name: string,
+      args: unknown,
+      source: CursorToolSource | undefined,
+    ): void => {
+      heldCreatePlans.set(callId, {
+        callId,
+        name,
+        args,
+        ...source === undefined ? {} : { source },
+      })
+    }
+    const flushHeldCreatePlan = (callId: string, extraArgs?: unknown): void => {
+      const held = heldCreatePlans.get(callId)
+      if (held === undefined) return
+      heldCreatePlans.delete(callId)
+      const args = extractPlanArg(extraArgs) !== undefined
+        ? extraArgs
+        : extractPlanArg(held.args) !== undefined
+          ? held.args
+          : fallbackCreatePlan?.callId === asToolCallId(callId)
+            ? { plan: fallbackCreatePlan.plan }
+            : held.args
+      rememberCreatePlan(callId, args)
+      mirroredCreatePlanCallIds.add(callId)
+      mapper.handle({
+        type: 'tool-start',
+        callId: held.callId,
+        name: held.name,
+        args,
+        ...held.source === undefined ? {} : { source: held.source },
+      })
+    }
+    const flushAllHeldCreatePlans = (): void => {
+      for (const callId of [...heldCreatePlans.keys()]) flushHeldCreatePlan(callId)
+    }
+    const mirrorCursorEvent = (event: CursorRawEvent): void => {
+      if (event.type === 'tool-start' && isCreatePlanInvocation(event.name, event.source)) {
+        rememberCreatePlan(event.callId, event.args)
+        if (mirroredCreatePlanCallIds.has(event.callId)) return
+        if (extractPlanArg(event.args) === undefined) {
+          holdCreatePlan(event.callId, event.name, event.args, event.source)
+          return
+        }
+        heldCreatePlans.delete(event.callId)
+        mirroredCreatePlanCallIds.add(event.callId)
+        mapper.handle(event)
+        return
+      }
+      if (event.type === 'tool-starts') {
+        const ready: Array<(typeof event.calls)[number]> = []
+        for (const call of event.calls) {
+          if (!isCreatePlanInvocation(call.name, call.source)) {
+            ready.push(call)
+            continue
+          }
+          rememberCreatePlan(call.callId, call.args)
+          if (mirroredCreatePlanCallIds.has(call.callId)) continue
+          if (extractPlanArg(call.args) === undefined) {
+            holdCreatePlan(call.callId, call.name, call.args, call.source)
+            continue
+          }
+          heldCreatePlans.delete(call.callId)
+          mirroredCreatePlanCallIds.add(call.callId)
+          ready.push(call)
+        }
+        const [firstReady] = ready
+        if (firstReady === undefined) return
+        mapper.handle(ready.length === 1
+          ? { type: 'tool-start', ...firstReady }
+          : { type: 'tool-starts', calls: ready })
+        return
+      }
+      if (event.type === 'tool-end' && (heldCreatePlans.has(event.callId) || isCreatePlanInvocation(event.name, event.source))) {
+        rememberCreatePlan(event.callId, event.args)
+        if (!mirroredCreatePlanCallIds.has(event.callId)) {
+          const held = heldCreatePlans.get(event.callId)
+          holdCreatePlan(
+            event.callId,
+            event.name,
+            extractPlanArg(event.args) !== undefined ? event.args : (held?.args ?? event.args),
+            event.source ?? held?.source,
+          )
+          flushHeldCreatePlan(event.callId, event.args)
+        }
+      }
+      mapper.handle(event)
+    }
+
     let run: CursorRunHandle | undefined
     let cancelSent = false
     const onAbort = (): void => {
@@ -778,27 +884,13 @@ export class CursorLoopAgent implements Agent {
       }
       for await (const event of run.stream()) {
         if (isAborted()) break
-        if (planActive && !planReviewState.handledInteractively) {
-          if (event.type === 'tool-start' && event.source === 'cursor-create-plan') {
-            const extracted = extractPlanArg(event.args)
-            if (extracted !== undefined) {
-              fallbackCreatePlan = { callId: asToolCallId(event.callId), plan: extracted }
-            }
-          } else if (event.type === 'tool-starts') {
-            for (const call of event.calls) {
-              if (call.source !== 'cursor-create-plan') continue
-              const extracted = extractPlanArg(call.args)
-              if (extracted !== undefined) {
-                fallbackCreatePlan = { callId: asToolCallId(call.callId), plan: extracted }
-              }
-            }
-          }
-        }
-        mapper.handle(event)
+        mirrorCursorEvent(event)
       }
+      flushAllHeldCreatePlans()
       if (isAborted()) mapper.abort({ message: 'the run was cancelled', code: 'ABORTED' })
       else mapper.succeed()
     } catch (error: unknown) {
+      flushAllHeldCreatePlans()
       if (isAborted()) {
         // Always settle pending mirrored tool calls even when `live` was already
         // committed before the tool started; otherwise `step/end` leaves open tools.

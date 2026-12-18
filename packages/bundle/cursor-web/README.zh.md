@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-`dsh-cursor-web` 是叠加在 `@deepseek-ai/dsh-web-app` 与 `@deepseek-ai/dsh-cursor-base` 之上的 patch 层。它禁用 DeepSeek 账号设置卡、账号通知、默认 agent 驱动器设置卡与 DeepSeek 对话导入，然后把 Web preset 注册表的默认值设为 `cursor` preset。其余 Web 能力——对话、模型选择器、工具卡片、工作区改动、文件、终端与文档预览——都保持挂载。
+`dsh-cursor-web` 是叠加在 `@deepseek-ai/dsh-web-app` 与 `@deepseek-ai/dsh-cursor-base` 之上的 patch 层。它禁用 DeepSeek 账号设置卡、账号通知、默认 agent 驱动器设置卡与 DeepSeek 对话导入，然后把 Web preset 注册表的默认值设为 `cursor` preset。它还挂载 Cursor 的 Models 卡登录扩展与首次运行凭据对话。其余 Web 能力——对话、模型选择器、工具卡片、工作区改动、文件、终端与文档预览——都保持挂载。
 
 ## 目录
 
@@ -44,6 +44,8 @@ kind: "package-bundle"
 | `deepseek-chat-import` | 禁用：不再提供 DeepSeek 对话导入。 |
 | `agent-preset-registry` | 保持启用，默认值 `cursor`。 |
 | `preset-cursor` | 插入的声明，挂载 `skill-filesystem`（供 Web `/` 技能补全）与 `plan-mode`（供 Web 计划界面）。 |
+| `network-proxy` | 插入的声明，挂载 `@deepseek-ai/dsh-client-ui-settings-network-proxy`（`probeUrl: https://api2.cursor.sh`），用于出站 HTTP/HTTPS/HTTP2 代理设置。 |
+| `ui-settings-cursor` | 插入的声明，挂载 `@deepseek-ai/dsh-client-ui-settings-cursor`，用于 Models 卡上的 Cursor 登录与首次运行引导。 |
 
 模型选择器继续使用 `cursor-base` 挂载的 `cursor-sdk` 目录，因此无需 DeepSeek provider 即可显示 Cursor 模型。
 
