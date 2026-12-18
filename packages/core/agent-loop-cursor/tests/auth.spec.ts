@@ -59,7 +59,7 @@ describe('Cursor login Host Remote', () => {
     const ctx = await boot({
       login: ({ signal, onLoginUrl }) => new Promise((resolve, reject) => {
         onLoginUrl('https://cursor.com/login')
-        started.resolve()
+        started.resolve(undefined)
         release = () => {
           if (signal.aborted) {
             reject(signal.reason ?? new Error('aborted'))
