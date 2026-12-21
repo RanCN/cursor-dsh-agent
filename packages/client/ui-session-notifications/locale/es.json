@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Notificaciones de sesión",
+    "description": "Avisa cuando una sesión termina o te necesita mientras la ventana está en segundo plano."
+  }
+}

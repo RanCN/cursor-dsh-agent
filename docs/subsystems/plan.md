@@ -8,7 +8,7 @@ Source: [`packages/plan/plan-mode/src/index.ts`](../../packages/plan/plan-mode/s
 
 ## Logged state and recovery
 
-`plan/mode` (`{ active: boolean }`) is a log-only, whole-value-replace [session event](session.md): durable and replayable, never in the model transcript. The `plan` unit folds committed mode, command settlement, and the mode recorded at the latest request header. `ctx.planMode` requires the registry and awaits registration of `plan` and `turnBoundary` during activation, then reads through their retained handles. Clients receive only `{ active, pending }`; resume, fork, and compaction recover both from the log. The complete event declaration is in the [persistence log event catalog](../persistence-catalog.md).
+`plan/mode` (`{ active: boolean }`) is a log-only, whole-value-replace [session event](session.md): durable and replayable, never in the model transcript. The `plan` unit folds committed mode, command settlement, and the mode recorded at the latest request header. `ctx.planMode` requires the registry and awaits registration of `plan` and `turnBoundary` during activation, then reads through their retained handles. Clients receive `{ active, pending, latestCallId }`; resume, fork, and compaction recover them from the log. The complete event declaration is in the [persistence log event catalog](../persistence-catalog.md).
 
 ## Pending selections and the pre-step append
 
@@ -32,7 +32,7 @@ A missing, blank, or non-string `section` and any unknown key fail at plugin loa
 
 [`exit_plan_mode`](../tool-catalog.md#deepseek-aidsh-plan-mode) is disclosed progressively: `ctx.planMode` adds it for an Agent once the Agent's selected plan state is active and keeps it for the rest of the Session after plan mode has been entered, so the first plan-mode entry adds it to the request tool declarations and later transitions change only the plan guidance. Cancelling a first entry before it is appended removes it again. Native and PTC execution use the same tools; a call before the first entry returns `UNKNOWN_TOOL`, and a call while plan mode is not committed fails with `PlanModeError` `PLAN_NOT_ACTIVE`. In plan mode it requires a complete markdown plan starting with a `#` heading, rejecting any other plan with `ToolArgsError`, and presents it for review through the [user-questions seam](user-questions.md). Approval returns `{ approved: true }` and records a silent (non-narrated) pending exit that is appended at the next accepted in-turn pre-step. Plan guidance therefore remains active for the rest of the assistant's current tool batch, and the tool result itself reports the transition. Keep-planning is a failed call with `PlanModeError` `PLAN_REVISION_REQUESTED` carrying the user's feedback, so the model revises and presents again. A dismissed review returns `{ approved: false }` and concludes the turn, so plan mode stays active until the user's next message. A missing interaction channel (`ToolContextUnavailableError`) and a service reload during review (`PLAN_REVIEW_INTERRUPTED`) also fail the call rather than silently leaving plan mode.
 
-When [`ctx.commands`](commands.md) is composed, the plugin registers `/plan [off|message]`: bare `/plan` selects plan mode, any other non-empty message selects it and then submits the text through `agent.steer()` so it becomes the next step's ordinary logged user message under plan guidance, and the exact argument `off` selects inactive, which also cancels a pending entry before it is appended and becomes visible to a request.
+When [`ctx.commands`](commands.md) is composed, the plugin registers `/plan [off|approve|message]`: bare `/plan` selects plan mode, any other non-empty message except `approve` selects it and then submits the text through `agent.steer()` so it becomes the next step's ordinary logged user message under plan guidance, the exact argument `off` selects inactive, which also cancels a pending entry before it is appended and becomes visible to a request, and the exact argument `approve` settles a waiting plan review as Approve or, when no review is waiting, leaves plan mode and starts implementation of the latest submitted plan.
 
 ## The service
 
@@ -50,7 +50,7 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 ### `ctx.planMode` — `PlanModeController`
 
-`ctx.planMode`: owns logged plan state, applies and narrates selected state at step start, the `plan:policy` section, the `/plan` command, and the exit tool it adds per Agent. Client carriers expose the projection's cropped `{ active, pending }` view. Agent prompt assembly fails while the projection reader is not ready; callers must await plugin activation before running an agent.
+`ctx.planMode`: owns logged plan state, applies and narrates selected state at step start, the `plan:policy` section, the `/plan` command, and the exit tool it adds per Agent. Client carriers expose the projection's cropped `{ active, pending, latestCallId }` view. Agent prompt assembly fails while the projection reader is not ready; callers must await plugin activation before running an agent.
 
 ```ts cordis-catalog
 /**
@@ -80,6 +80,14 @@ get(agent: Agent): { active: boolean; pending?: boolean }
  * state).
  */
 set(agent: Agent, active: boolean): 'committed' | 'queued' | 'cancelled' | 'noop'
+
+/**
+ * Approve the latest submitted plan: settle a waiting review, or leave plan
+ * mode and start implementation.
+ * @param agent - Agent whose plan to approve.
+ * @returns the command result shown to the user.
+ */
+approve(agent: Agent): { kind: 'success'; text: string } | { kind: 'error'; text: string }
 ```
 
 Types: [Agent](core.md)

@@ -16,7 +16,7 @@ import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { EMPTY_CHAT_SNAPSHOT } from '../../ui-chat/src/client/contract/snapshot.ts'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import { PlanChip } from '../src/client/PlanModeControl.tsx'
-import { PlanCards, PlanReviewOpen, type PlanCardsInjected, type PlanOpenInjected, type PlanReviewOpenInjected } from '../src/client/PlanCard.tsx'
+import { PlanCards, PlanReviewOpen, type PlanApproveInjected, type PlanCardsInjected, type PlanOpenInjected, type PlanReviewOpenInjected } from '../src/client/PlanCard.tsx'
 import { PlanPreview, PlanTitle } from '../src/client/PlanPreview.tsx'
 import { submittedPlan } from '../src/client/plan.ts'
 import type { PlanChipInjected } from '../src/client/index.ts'
@@ -214,9 +214,20 @@ describe('ui-plan browser apply', () => {
       const plan = submittedPlan({ type: 'tool/call', data: { callId: 'call', name: 'exit_plan_mode', arguments: '{"plan":"# Saved plan"}' } })!
       const card = b.slots.entries('conversation.chat.turnTail')[0]!
       expect(card.component).toBe(PlanCards)
-      const injected = (card.inject as unknown as (sessionId: SessionId) => PlanOpenInjected)(SID)
+      const injected = (card.inject as unknown as (sessionId: SessionId) => PlanCardsInjected)(SID)
       injected.openPlan(plan.callId)
       expect(b.openResource).toHaveBeenLastCalledWith(address)
+      await expect(injected.approvePlan()).resolves.toBeNull()
+      expect(b.execute).toHaveBeenLastCalledWith(SID, '/plan approve', [])
+      b.execute.mockResolvedValueOnce({ ok: true, value: { commandId: 'c2', result: { kind: 'error', text: 'No submitted plan to approve.' } } } as never)
+      await expect(injected.approvePlan()).resolves.toBe('No submitted plan to approve.')
+      b.execute.mockResolvedValueOnce({
+        ok: false,
+        error: new RemoteError('session/not-found', 'gone', { sessionId: SID }),
+      } as never)
+      await expect(injected.approvePlan()).resolves.toBe('gone (session/not-found)')
+      b.execute.mockResolvedValueOnce({ ok: true, value: undefined } as never)
+      await expect(injected.approvePlan()).resolves.toBe('unknown command: /plan approve')
       const review = b.slots.entries('conversation.plan-review.actions')[0]!
       expect(review.component).toBe(PlanReviewOpen)
       const reviewInjected = (review.inject as unknown as (sessionId: SessionId) => PlanReviewOpenInjected)(SID)
@@ -242,6 +253,12 @@ describe('ui-plan browser apply', () => {
       reviewInjected.openReview(temporary, 'question:3')
       expect(b.openResource.mock.calls.at(-1)![0]).not.toBe(first[0])
       expect(b.slots.entries('sidebar.right.pane.tab')[0]!.component).toBe(PlanPreview)
+      const previewInject = b.slots.entries('sidebar.right.pane.tab')[0]!.inject
+      if (previewInject === undefined) throw new Error('plan preview inject is missing')
+      const approvePlan = previewInject(SID as never).approvePlan
+      if (typeof approvePlan !== 'function') throw new Error('plan preview approvePlan is missing')
+      await expect((approvePlan as PlanApproveInjected['approvePlan'])()).resolves.toBeNull()
+      expect(b.execute).toHaveBeenLastCalledWith(SID, '/plan approve', [])
       expect(b.slots.entries('sidebar.right.pane.tab.title')[0]!.component).toBe(PlanTitle)
       await fiber.dispose()
       expect(b.slots.entries('conversation.chat.turnTail')).toEqual([])

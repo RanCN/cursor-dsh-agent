@@ -354,7 +354,7 @@ describe('SDK command dispatch', () => {
       .toEqual(['command/run', 'command/done'])
   })
 
-  it.each(['/plan', '/plan off', '/plan  explain the change'])('delegates %s without reconstructing model input', async (line) => {
+  it.each(['/plan', '/plan off', '/plan approve', '/plan  explain the change'])('delegates %s without reconstructing model input', async (line) => {
     const h = await setup()
     await h.initialize()
     const handler = vi.fn((_invocation: CommandInvocation) => ({ kind: 'success' as const, text: 'native plan result' }))

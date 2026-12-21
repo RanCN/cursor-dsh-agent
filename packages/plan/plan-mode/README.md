@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Plan mode asks an agent to explore and design before execution, then presents the finished plan for your approval. Enter it with `/plan`, optionally with a message or ordered image and file attachments; leave with `/plan off`, approve the review to continue, or return feedback for more planning. Deployment-defined guidance controls planning behavior, but every tool remains available, so use sandbox mode and approval prompts for enforced limits. The active state survives session resume and forks. Choose it when you want a reviewed plan before the agent acts.
+Plan mode asks an agent to explore and design before execution, then presents the finished plan for your approval. Enter it with `/plan`, optionally with a message or ordered image and file attachments; leave with `/plan off`, approve the review or run `/plan approve` to continue, or return feedback for more planning. Deployment-defined guidance controls planning behavior, but every tool remains available, so use sandbox mode and approval prompts for enforced limits. The active state survives session resume and forks. Choose it when you want a reviewed plan before the agent acts.
 
 ## Table of Contents
 
@@ -52,13 +52,13 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 <a id="model-and-human-interactions"></a>
 ### Entering and leaving plan mode
 
-Type `/plan` to enter plan mode, or `/plan <message>` to enter with an instruction — the message becomes your next request under plan guidance. Type `/plan off` to leave plan mode directly; it also cancels a plan-mode entry that has not taken effect yet.
+Type `/plan` to enter plan mode, or `/plan <message>` to enter with an instruction — the message becomes your next request under plan guidance. Type `/plan off` to leave plan mode directly; it also cancels a plan-mode entry that has not taken effect yet. Type `/plan approve` to approve the latest submitted plan: a waiting review settles as Approve, otherwise plan mode ends and implementation starts.
 
 You can attach images and generic files to a `/plan` message, and they are included with your instruction in selection order. `/plan off` with attachments is rejected before the mode changes, so the draft and cards remain available. The `/plan` command is available wherever slash commands are supported, such as the Web client.
 
 ### The reviewed exit
 
-When the agent has a finished plan, it calls `exit_plan_mode` with the plan written as markdown and starting with a heading. You review that exact plan and choose `Approve` to leave plan mode, or `Keep planning` to send the agent back with feedback.
+When the agent has a finished plan, it calls `exit_plan_mode` with the plan written as markdown and starting with a heading. You review that exact plan and choose `Approve` to leave plan mode, or `Keep planning` to send the agent back with feedback. After that review closes, `/plan approve` or the latest plan card’s Execute action still approves the latest submitted plan while plan mode remains active.
 
 Choosing `Keep planning` (optionally with free-text feedback) sends the agent back to revise the plan; closing the review to type a message instead ends the agent's turn, and your next message starts the next request. If no interactive review is available, `exit_plan_mode` cannot run and you can still leave plan mode with `/plan off`.
 
@@ -86,7 +86,7 @@ The package persists one log-only whole-value event, `plan/mode`, and the last l
 
 ### The `/plan` command
 
-The command child activates only when a commands service is composed. It maps bare `/plan` to active, the exact argument `off` to inactive without model input, and any other non-empty argument to active plus the trimmed text submitted through `agent.steer()` as the next step's ordinary logged user message. Admitted image and file blocks keep their selection order in that message; `/plan off` with attachments fails before any mode change. Entry points other than the command may drive `ctx.planMode` directly; the exact branch handling is in [`src/index.ts`](src/index.ts).
+The command child activates only when a commands service is composed. It maps bare `/plan` to active, the exact argument `off` to inactive without model input, the exact argument `approve` to approval of the latest submitted plan, and any other non-empty argument to active plus the trimmed text submitted through `agent.steer()` as the next step's ordinary logged user message. Admitted image and file blocks keep their selection order in that message; `/plan off` or `/plan approve` with attachments fails before any mode change. `/plan approve` settles a waiting review through the process-local pending-review registry in `dsh-user-questions`, or leaves plan mode and queues the approval notice. Entry points other than the command may drive `ctx.planMode` directly; the exact branch handling is in [`src/index.ts`](src/index.ts).
 
 ### The exit tool
 
@@ -96,7 +96,7 @@ The command child activates only when a commands service is composed. It maps ba
 
 The package requires `ctx.sessionProjections` and awaits registration of the `plan` unit during activation. Its prompt section is registered before that wait. Agent prompt assembly, the `/plan` command, and `exit_plan_mode` fail with `PlanModeError` `PLAN_STATE_UNAVAILABLE` while the reader is unavailable, so a restored plan cannot run without its guidance. Callers must await plugin activation before running an agent.
 
-The unit turns logged `/plan` command runs into a candidate target, commits the logged state on `plan/mode`, and derives `{ active, pending }` for `view`, where `pending` is true only while an unsettled or successful selection differs from the logged state — a pure replay quantity recoverable from the log alone. The key merges into `SessionProjectionMap` from [`src/types.ts`](src/types.ts); the framework drives the unit, and unloading the plugin fiber unregisters the key. State reads use the retained handle and remain available after unregistration.
+The unit turns logged `/plan` command runs into a candidate target, commits the logged state on `plan/mode`, records the latest complete `exit_plan_mode` invocation, and derives `{ active, pending, latestCallId }` for `view`, where `pending` is true only while an unsettled or successful selection differs from the logged state — a pure replay quantity recoverable from the log alone. `/plan approve` is an inactive selection, like `/plan off`. The key merges into `SessionProjectionMap` from [`src/types.ts`](src/types.ts); the framework drives the unit, and unloading the plugin fiber unregisters the key. State reads use the retained handle and remain available after unregistration.
 
 ### Source map
 
@@ -104,6 +104,7 @@ The unit turns logged `/plan` command runs into a candidate target, commits the 
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `Config` schema, the `ctx.planMode` service, `plan:policy` section, `/plan` command, `exit_plan_mode` tool |
 | [`src/types.ts`](src/types.ts) | The `plan` projection-key declaration and `PlanProjection` wire value |
+| [`src/submitted-plan.ts`](src/submitted-plan.ts) | Fold helper for the latest complete `exit_plan_mode` call id |
 | [`src/error.ts`](src/error.ts) | `PlanModeError` and its closed code union |
 | [`src/client.ts`](src/client.ts) | Client-namespace re-export of the types outlet |
 
@@ -153,7 +154,7 @@ Mode transitions append status without changing the earlier instruction prefix. 
 
 #### What the model sees
 
-`/plan`, `/plan off`, and their terminal results stay outside model history. A non-empty suffix other than the exact `off` argument becomes one user message through `agent.steer()` after plan mode is selected: admitted image and file blocks in selection order, then the trimmed text block. Bare `/plan` with admitted attachments steers one user message containing only those blocks. Every committed user-selected mode transition adds a logged user-switch notice, including entry before the first request. No-op selections and pending switches cancelled before commitment add none. An approved exit tool result explains its transition without an extra notice.
+`/plan`, `/plan off`, `/plan approve`, and their terminal results stay outside model history. `/plan approve` queues the approval notice that starts implementation. A non-empty suffix other than the exact `off` or `approve` argument becomes one user message through `agent.steer()` after plan mode is selected: admitted image and file blocks in selection order, then the trimmed text block. Bare `/plan` with admitted attachments steers one user message containing only those blocks. Every committed user-selected mode transition adds a logged user-switch notice, including entry before the first request. No-op selections and pending switches cancelled before commitment add none. An approved exit tool result explains its transition without an extra notice.
 
 #### Token effect
 

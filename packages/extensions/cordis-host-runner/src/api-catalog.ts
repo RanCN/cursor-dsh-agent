@@ -3771,7 +3771,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'planMode',
     summary: '`ctx.planMode`: owns logged plan state, applies and narrates selected state at step start, the `plan:policy` section, the `/plan` command, and the exit tool it adds per Agent.',
-    description: '`ctx.planMode`: owns logged plan state, applies and narrates selected state at step start, the `plan:policy` section, the `/plan` command, and the exit tool it adds per Agent. Client carriers expose the projection\'s cropped `{ active, pending }` view. Agent prompt assembly fails while the projection reader is not ready; callers must await plugin activation before running an agent.',
+    description: '`ctx.planMode`: owns logged plan state, applies and narrates selected state at step start, the `plan:policy` section, the `/plan` command, and the exit tool it adds per Agent. Client carriers expose the projection\'s cropped `{ active, pending, latestCallId }` view. Agent prompt assembly fails while the projection reader is not ready; callers must await plugin activation before running an agent.',
     methods: [
       {
         signature: 'get(agent: Agent): { active: boolean; pending?: boolean }',
@@ -3784,6 +3784,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Select whether plan mode should be active. Between turns the method appends the change immediately because no in-turn pre-step will run until another prompt starts a turn. The open-turn fold is the idle signal: agent status stays `running` through post-turn checkpointing, when no further in-turn pre-step runs. During an open turn the selection remains pending until the next accepted in-turn pre-step. Repeated selection of the current or already-pending state is a no-op. Each committed user selection contributes a user-switch notice.',
         parameters: [{ name: 'agent', description: 'The agent to switch.' }, { name: 'active', description: 'Whether plan mode should be active.' }],
         returns: 'what happened: `committed` (logged now), `queued` (awaiting the next accepted in-turn pre-step), `cancelled` (an opposite pending selection was cleared; the logged state already matches), or `noop` (already in that state).',
+      },
+      {
+        signature: 'approve(agent: Agent): { kind: \'success\'; text: string } | { kind: \'error\'; text: string }',
+        description: 'Approve the latest submitted plan: settle a waiting review, or leave plan mode and start implementation.',
+        parameters: [{ name: 'agent', description: 'Agent whose plan to approve.' }],
+        returns: 'the command result shown to the user.',
       },
     ],
   },
@@ -8643,6 +8649,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CursorLoginEvent = {\n    readonly type: \'notice\';\n    readonly message: string;\n    readonly url?: string;\n    readonly code?: string;\n} | {\n    readonly type: \'settled\';\n    readonly status: \'authorized\' | \'cancelled\';\n};',
   },
   {
+    name: 'CursorPromptImageTargetConfig',
+    declaration: 'export interface CursorPromptImageTargetConfig {\n    maxDimension: number;\n    maxBytes: number;\n    targetBytes: number;\n}',
+  },
+  {
+    name: 'CursorRecoveryConfig',
+    declaration: 'export interface CursorRecoveryConfig {\n    maxTransientRetries: number;\n    maxCheckpointRecoveries: number;\n    retryBaseDelayMs: number;\n}',
+  },
+  {
     name: 'CustomServersList',
     declaration: 'export type CustomServersList = {\n    readonly available: false;\n} | {\n    readonly available: true;\n    readonly revision: string;\n    readonly servers: readonly CustomServerView[];\n};',
   },
@@ -10627,6 +10641,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface McpConnectionStatusHandle {\n    current(): McpConnectionStatus;\n    closure(): McpCloseResult;\n    onChange(callback: (status: McpConnectionStatus) => void | Promise<void>): () => void;\n    registers(definition: ToolDefinition): boolean;\n}',
   },
   {
+    name: 'McpImageCompressionPolicy',
+    declaration: 'export interface McpImageCompressionPolicy {\n    readonly enabled: boolean;\n    readonly maxDimension: number;\n    readonly targetBytes: number;\n    readonly maxBytes: number;\n    readonly maxWindowBytes: number;\n    readonly maxWindowImages: number;\n    readonly windowMs: number;\n    readonly qualities: readonly number[];\n    readonly excludeServers: readonly string[];\n}',
+  },
+  {
     name: 'McpManagedServerStatus',
     declaration: 'export type McpManagedServerStatus = McpConnectionStatus | {\n    state: \'disabled\';\n} | {\n    state: \'failed\';\n    reason: \'load\';\n    lastError: string;\n} | {\n    state: \'failed\';\n    reason: \'cleanup\';\n    result: McpCloseResult;\n};',
   },
@@ -11716,7 +11734,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ResolvedCursorConfig',
-    declaration: 'export interface ResolvedCursorConfig extends Omit<Config, \'defaultCwd\' | \'mcpServers\' | \'bindingFallbackPath\'> {\n    defaultCwd: string | undefined;\n    mcpServers: Record<string, unknown> | undefined;\n    bindingFallbackPath: string | undefined;\n}',
+    declaration: 'export interface ResolvedCursorConfig extends Omit<Config, \'defaultCwd\' | \'mcpServers\' | \'bindingFallbackPath\' | \'mcpImageCompression\' | \'recovery\' | \'promptImageTarget\'> {\n    defaultCwd: string | undefined;\n    mcpServers: Record<string, unknown> | undefined;\n    bindingFallbackPath: string | undefined;\n    mcpImageCompression: McpImageCompressionPolicy;\n    recovery: CursorRecoveryConfig;\n    promptImageTarget: CursorPromptImageTargetConfig;\n}',
   },
   {
     name: 'ResolvedNormalRetryPolicy',

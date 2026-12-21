@@ -330,6 +330,10 @@
     - id: ui-session-status
       name: '@deepseek-ai/dsh-client-ui-session-status'
 
+    # Background system notifications for Session completion and attention.
+    - id: ui-session-notifications
+      name: '@deepseek-ai/dsh-client-ui-session-notifications'
+
     # Unified resource model: protocol providers behind the useResource hook.
     - id: resources
       name: '@deepseek-ai/dsh-client-resources'

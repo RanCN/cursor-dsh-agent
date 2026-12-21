@@ -87,7 +87,7 @@ console.log(result.finalResponse)
 
 `await session.run(input, { onNotification })` 接受字符串或 `SdkPromptContentBlock[]`，两者都交给运行时的[命令形式与 Desktop 别名](../server/README.zh.md#command-input)识别规则。未识别的输入保持普通提示词及原始内容块顺序。普通输入（包括图片）使用既有的提示词队列。命令保留原生接纳规则与执行时序。
 
-先选择支持图片输入的模型。通过现有内容块数组同时提交命令和图片，例如 `session.run([{ type: 'text', text: '/plan Analyze this image.' }, { type: 'image', data: imageBase64, mimeType: 'image/png' }])`；`harness.run()` 接受相同输入。计划输入和目标创建、编辑接受图片；`/plan off`、目标控制、压缩和权限命令按[原生附件规则](../server/README.zh.md#command-input)拒绝图片。原生命令输入支持编码栅格图片，不支持一般文件上传或客户端提供的附件引用。
+先选择支持图片输入的模型。通过现有内容块数组同时提交命令和图片，例如 `session.run([{ type: 'text', text: '/plan Analyze this image.' }, { type: 'image', data: imageBase64, mimeType: 'image/png' }])`；`harness.run()` 接受相同输入。计划输入和目标创建、编辑接受图片；`/plan off`、`/plan approve`、目标控制、压缩和权限命令按[原生附件规则](../server/README.zh.md#command-input)拒绝图片。原生命令输入支持编码栅格图片，不支持一般文件上传或客户端提供的附件引用。
 
 ```ts
 import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
@@ -106,7 +106,7 @@ console.log(result.finalResponse)
 
 启动选项提供初始值。权限命令只修改目标 Session；后续输入与恢复保留该状态，其他 Session 保留自己的状态，新 Session 使用配置默认值。命令不修改选项对象或已保存的用户默认值。运行中的审批策略变化可以注入通知并触发下一步骤。原生转换与恢复行为见[权限 preset](../../interaction/permission-presets/README.zh.md)。
 
-`run('/plan')` 进入计划模式；`/plan off` 退出；`/plan <message>` 进入并通过 steer 提交正文。`run()` 等待提交的模型活动、原生审阅及获批后的执行，无需调用者另行订阅或等待。通过用户问题处理器回答计划审阅；`exit_plan_mode` 的计划正文位于问题的 `detail`。计划模式不改变权限。通过 `run()` 创建或恢复目标时，会跨越自动轮次等待，直到目标停止及最后回复结束；暂停或清除返回 `aborted`，目标阻塞或失去激活状态报告失败。
+`run('/plan')` 进入计划模式；`/plan off` 退出；`/plan approve` 批准最新一份已提交计划；`/plan <message>` 进入并通过 steer 提交正文。`run()` 等待提交的模型活动、原生审阅及获批后的执行，无需调用者另行订阅或等待。通过用户问题处理器回答计划审阅；`exit_plan_mode` 的计划正文位于问题的 `detail`。计划模式不改变权限。通过 `run()` 创建或恢复目标时，会跨越自动轮次等待，直到目标停止及最后回复结束；暂停或清除返回 `aborted`，目标阻塞或失去激活状态报告失败。
 
 ### 用 HarnessClient 做低层控制
 

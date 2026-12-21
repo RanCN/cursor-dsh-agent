@@ -1,5 +1,5 @@
 /** Persistent transcript cards and pending-review sidebar navigation. */
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FileTypeIcon, IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SubmittedPlan } from './plan.ts'
@@ -8,7 +8,9 @@ import type { HostObservable, InjectFace, PropsLocale, PropsRuntime, PropsStore 
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-user-questions/client'
+import type {} from '@deepseek-ai/dsh-plan-mode/client'
 import type { createPlanReviewStore } from './review-store.ts'
+import { canExecutePlan } from './execute.ts'
 import css from './PlanPreview.module.css'
 
 /** Session-bound navigation for logged plans. */
@@ -17,8 +19,17 @@ export interface PlanOpenInjected {
   openPlan: (callId: ToolCallId) => void
 }
 
+/** Session-bound approval for the latest unapproved plan. */
+export interface PlanApproveInjected {
+  /**
+   * Approve the latest submitted plan by executing /plan approve.
+   * @returns null on admitted execution; a user-visible failure line otherwise.
+   */
+  approvePlan: () => Promise<string | null>
+}
+
 /** Turn-keyed submitted plans and Session-bound navigation. */
-export interface PlanCardsInjected extends PlanOpenInjected {
+export interface PlanCardsInjected extends PlanOpenInjected, PlanApproveInjected {
   keyedHooks: {
     /** Resolve only this Turn's submitted plans, in invocation order. */
     plans: (turn: string) => ObservableSnapshot<readonly SubmittedPlan[]>
@@ -40,21 +51,78 @@ export interface PlanReviewOpenInjected {
  * @param props - Logged plan, localized copy, and Session-bound navigation.
  * @returns keyboard-accessible plan cards, or null for a Turn without plans.
  */
-export function PlanCards({ turn, usePlans, openPlan, t }: PropsRuntime<'conversation.chat.turnTail'> & InjectFace<PlanCardsInjected> & PropsLocale<'plan'>) {
+export function PlanCards({
+  turn, usePlans, useProjection, openPlan, approvePlan, t,
+}: PropsRuntime<'conversation.chat.turnTail'> & InjectFace<PlanCardsInjected> & PropsLocale<'plan'>) {
   const plans = usePlans(String(turn.turn))
+  const plan = useProjection('plan')
   if (plans === undefined || plans.length === 0) return null
   return (
     <div className={css.cards} data-plan-artifacts>
-      {plans.map(plan => <button key={plan.callId} type="button" className={css.card} data-plan-card={plan.callId}
-        aria-label={t('preview.openNamed', { title: plan.title })}
+      {plans.map(item => (
+        <PlanCard
+          key={item.callId}
+          plan={item}
+          executable={canExecutePlan(plan, item.callId)}
+          openPlan={openPlan}
+          approvePlan={approvePlan}
+          t={t}
+        />
+      ))}
+    </div>
+  )
+}
+
+function PlanCard({
+  plan, executable, openPlan, approvePlan, t,
+}: {
+  plan: SubmittedPlan
+  executable: boolean
+  openPlan: (callId: ToolCallId) => void
+  approvePlan: () => Promise<string | null>
+  t: PropsLocale<'plan'>['t']
+}) {
+  const [executing, setExecuting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const aliveRef = useRef(true)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
+  const execute = (): void => {
+    setExecuting(true)
+    setError(null)
+    void approvePlan().then((failure) => {
+      if (!aliveRef.current) return
+      setExecuting(false)
+      setError(failure)
+    }, (reason: unknown) => {
+      if (!aliveRef.current) return
+      setExecuting(false)
+      setError(reason instanceof Error ? reason.message : String(reason))
+    })
+  }
+  return (
+    <div className={css.card} data-plan-card={plan.callId}>
+      <button type="button" className={css.cardMain} aria-label={t('preview.openNamed', { title: plan.title })}
         onClick={() => { openPlan(plan.callId) }}>
         <span className={css.cardIcon}><FileTypeIcon kind="markdown" size={20} /></span>
         <span className={css.cardDetails}>
           <span className={css.cardTitle}>{plan.title}</span>
           <span className={css.cardDescription}>{t('preview.document')}</span>
         </span>
-        <span className={css.cardOpen}>{t('preview.action')}</span>
-      </button>)}
+      </button>
+      <span className={css.cardActions}>
+        <button type="button" className={css.cardOpen} onClick={() => { openPlan(plan.callId) }}>{t('preview.action')}</button>
+        {executable && (
+          <button type="button" className={css.cardExecute} disabled={executing}
+            aria-label={t('preview.executeNamed', { title: plan.title })}
+            onClick={execute}>{t('preview.execute')}</button>
+        )}
+      </span>
+      {error !== null && <span className={css.cardError} role="status" title={error}>{t('preview.executeFailed')}</span>}
     </div>
   )
 }

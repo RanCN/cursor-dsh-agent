@@ -65,7 +65,7 @@ function snapshotOf(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot {
 interface BenchOptions {
   planEntry?: React.ReactNode
   /** The `plan` projection value the standard-kit useProjection serves. */
-  plan?: { active: boolean; pending: boolean }
+  plan?: { active: boolean; pending: boolean; latestCallId: string | null }
   /** The `goal` projection value used only to prove attachment intake remains ordinary. */
   goal?: { phase: 'active'; objective: string }
   modelEntry?: React.ReactNode
@@ -475,7 +475,7 @@ describe('composer placeholder visibility', () => {
     (owner as InputPlaceholderOwnerProps).sessionId === SID ? <span>Review <kbd>@</kbd> files</span> : options?.fallback
 
   it('names each empty editor from its own Session hint and restores its name after typing', () => {
-    const options = { plan: { active: true, pending: false }, renderSlotChain: reviewHint }
+    const options = { plan: { active: true, pending: false, latestCallId: null }, renderSlotChain: reviewHint }
     const first = bench(options)
     const second = bench(options)
     second.view.rerender(<InputBar {...second.props} sessionId={'s2' as SessionId} />)
@@ -934,7 +934,7 @@ describe('Enter semantics', () => {
     expect(bench({
       running: true,
       queue: [row('q-1')],
-      plan: { active: true, pending: false },
+      plan: { active: true, pending: false, latestCallId: null },
     }).placeholder).toBe('Cmd/Ctrl+Enter 插话发送全部排队消息')
   })
 
@@ -1520,7 +1520,7 @@ describe('running and lock semantics', () => {
   })
 
   it.each([
-    ['active plan', { plan: { active: true, pending: false } }],
+    ['active plan', { plan: { active: true, pending: false, latestCallId: null } }],
     ['active goal', { goal: { phase: 'active' as const, objective: 'inspect files' } }],
   ])('%s keeps ordinary generic-file intake enabled', (_name, projection) => {
     const added = vi.fn(() => null)
@@ -1864,16 +1864,16 @@ describe('running and lock semantics', () => {
   })
 
   it('the plan projection swaps the placeholder while its effective target is plan mode', () => {
-    const active = bench({ plan: { active: true, pending: false } })
+    const active = bench({ plan: { active: true, pending: false, latestCallId: null } })
     expect(active.placeholder).toBe('描述你的任务以生成计划')
     // /plan just ran: pending entry already reads as the plan target.
-    const entering = bench({ plan: { active: false, pending: true } })
+    const entering = bench({ plan: { active: false, pending: true, latestCallId: null } })
     expect(entering.placeholder).toBe('描述你的任务以生成计划')
     // Pending exit: target is default again.
-    const leaving = bench({ plan: { active: true, pending: true } })
+    const leaving = bench({ plan: { active: true, pending: true, latestCallId: null } })
     expect(leaving.placeholder).toBe('发消息或创建任务, / 调用指令, @ 文件或对话')
     // Owner placeholder outranks the plan swap.
-    const custom = bench({ plan: { active: true, pending: false }, placeholder: 'Custom placeholder' })
+    const custom = bench({ plan: { active: true, pending: false, latestCallId: null }, placeholder: 'Custom placeholder' })
     expect(custom.placeholder).toBe('Custom placeholder')
   })
 })

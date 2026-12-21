@@ -6,6 +6,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, normalizeApiKey, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
@@ -39,6 +40,8 @@ import type {
 } from '@cursor/sdk'
 import type { CursorCloudRepoConfig } from './config.ts'
 import { readUnexpiredCursorLogin } from './login-record.ts'
+import type { McpImageCompressionPolicy } from './mcp-image-compress.ts'
+import { wrapMcpServersForImageCompression } from './mcp-image-proxy.ts'
 
 /** Conversation mode accepted by `@cursor/sdk`. */
 export type CursorAgentMode = AgentModeOption
@@ -100,7 +103,7 @@ export type CursorRawEvent =
     readonly source?: CursorToolSource
   }
   | { readonly type: 'usage'; readonly usage: CursorTokenUsage }
-  | { readonly type: 'status'; readonly status: string; readonly message?: string }
+  | { readonly type: 'status'; readonly status: string; readonly message?: string; readonly errorCode?: string }
   | { readonly type: 'ignored'; readonly sdkType: string }
 
 /** One key-value parameter passed inside `@cursor/sdk`'s `ModelSelection.params`. */
@@ -145,6 +148,8 @@ export interface CursorCreateParams {
   readonly cloudAutoCreatePR: boolean
   /** Inline MCP servers for a local run. */
   readonly mcpServers?: Record<string, unknown>
+  /** Optional stdio MCP image compression and inline-budget policy. */
+  readonly mcpImageCompression?: McpImageCompressionPolicy
 }
 
 /** One inline image passed to `@cursor/sdk`'s `SDKUserMessage`. */
@@ -187,6 +192,8 @@ export interface CursorResumeParams {
   readonly settingSources: readonly ('project' | 'user')[]
   /** Inline MCP servers re-supplied for a resumed local run. */
   readonly mcpServers?: Record<string, unknown>
+  /** Optional stdio MCP image compression and inline-budget policy. */
+  readonly mcpImageCompression?: McpImageCompressionPolicy
 }
 
 /** One in-flight Cursor run. */
@@ -199,6 +206,16 @@ export interface CursorRunHandle {
   cancel(): Promise<void>
 }
 
+/** Per-send options shared by {@link CursorAgentHandle.send} and {@link CursorAgentHandle.resumeTurn}. */
+export interface CursorSendCallOptions {
+  readonly modelId?: string
+  readonly modelParams?: readonly CursorModelParam[]
+  readonly maxMode?: boolean
+  readonly mode?: CursorAgentMode
+  readonly customTools?: CursorCustomTools
+  readonly isWaitingForUser?: () => boolean
+}
+
 /** One live Cursor agent. */
 export interface CursorAgentHandle {
   /** Cursor agent identity used by the session binding. */
@@ -209,18 +226,18 @@ export interface CursorAgentHandle {
    * @param options - optional per-send model and parameter override.
    * @returns the cancellable run handle.
    */
-  /** Per-send options for one Cursor run. */
-  send(
-    prompt: CursorPromptInput,
-    options?: {
-      readonly modelId?: string
-      readonly modelParams?: readonly CursorModelParam[]
-      readonly maxMode?: boolean
-      readonly mode?: CursorAgentMode
-      readonly customTools?: CursorCustomTools
-      readonly isWaitingForUser?: () => boolean
-    },
-  ): Promise<CursorRunHandle>
+  send(prompt: CursorPromptInput, options?: CursorSendCallOptions): Promise<CursorRunHandle>
+  /**
+   * Continue an interrupted or failed local run from its last saved checkpoint without resending the prompt.
+   * @param options - optional per-send overrides (excluding mode).
+   * @returns the cancellable resumed run handle.
+   */
+  resumeTurn?(options?: Omit<CursorSendCallOptions, 'mode'>): Promise<CursorRunHandle>
+  /**
+   * Compact the local Cursor agent's conversation history to free context capacity.
+   * @returns the cancellable summarize run handle.
+   */
+  summarize?(): Promise<CursorRunHandle>
   /** Release the SDK agent handle. */
   close(): Promise<void>
 }
@@ -582,32 +599,35 @@ function anchorProjectStdioCwd(rawCwd: string | undefined, projectCwd: string): 
   return resolve(projectCwd, rawCwd)
 }
 
-/** Read and JSON-parse `<projectCwd>/.cursor/mcp.json`, returning `undefined` when absent or malformed. */
-async function readProjectMcpFile(projectCwd: string): Promise<unknown> {
-  const configPath = join(projectCwd, '.cursor', 'mcp.json')
+/** Read and JSON-parse one `.cursor/mcp.json` file, returning `undefined` when absent or malformed. */
+async function readMcpJsonFile(configPath: string): Promise<unknown> {
   try {
     const raw = await readFile(configPath, 'utf8')
     const parsed: unknown = JSON.parse(raw)
     return parsed
-  } catch {
+  } catch (_readOrParseFailed: unknown) {
+    // Missing or malformed user/project MCP files are skipped; the SDK reports its own diagnostics.
     return undefined
   }
 }
 
 /**
  * Read `<projectCwd>/.cursor/mcp.json` and return stdio servers whose `cwd` is
- * omitted or relative, anchored to `projectCwd`. `@cursor/sdk` otherwise spawns
- * stdio servers with `cwd: undefined`, inheriting the DSH host's `process.cwd()`.
+ * omitted or relative, anchored to `projectCwd`. When `includeAnchored` is
+ * true, stdio entries with absolute or home-relative `cwd` are returned as well
+ * so the image-compression proxy can wrap every local stdio server.
  *
  * @param projectCwd - session working directory containing `.cursor/mcp.json`.
  * @param env - environment map for `${env:VAR}` placeholder expansion (defaults to `process.env`).
- * @returns anchored stdio MCP server definitions keyed by server name.
+ * @param includeAnchored - whether to also include stdio entries with absolute/home `cwd`.
+ * @returns stdio MCP server definitions keyed by server name.
  */
 export async function loadProjectStdioMcpServers(
   projectCwd: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  includeAnchored = false,
 ): Promise<Record<string, McpServerConfig>> {
-  const parsed = await readProjectMcpFile(projectCwd)
+  const parsed = await readMcpJsonFile(join(projectCwd, '.cursor', 'mcp.json'))
   if (!isPlainRecord(parsed)) return {}
   const rawServers = parsed.mcpServers
   if (!isPlainRecord(rawServers)) return {}
@@ -621,12 +641,57 @@ export async function loadProjectStdioMcpServers(
 
     const rawCwd = typeof entry.cwd === 'string' ? expandMcpEnvString(entry.cwd, env) : undefined
     const anchoredCwd = anchorProjectStdioCwd(rawCwd, projectCwd)
-    if (anchoredCwd === undefined) continue
+    if (anchoredCwd === undefined && !includeAnchored) continue
 
+    const effectiveCwd = anchoredCwd ?? rawCwd
     const server: McpServerConfig = {
       type: 'stdio',
       command: expandMcpEnvString(entry.command, env),
-      cwd: anchoredCwd,
+      ...effectiveCwd === undefined ? {} : { cwd: effectiveCwd },
+      ...mcpSkillsField(entry),
+    }
+    const rawArgs = stringArrayField(entry, 'args').args
+    if (rawArgs !== undefined) {
+      server.args = rawArgs.map(arg => expandMcpEnvString(arg, env))
+    }
+    const rawEnv = namedStringRecordField(entry, 'env')
+    if (rawEnv !== undefined) {
+      server.env = Object.fromEntries(Object.entries(rawEnv).map(([k, v]) => [k, expandMcpEnvString(v, env)]))
+    }
+    servers[name] = server
+  }
+  return servers
+}
+
+/**
+ * Read `<homeDir>/.cursor/mcp.json` and return local `stdio` MCP server entries
+ * eligible for transparent image-compression proxying.
+ *
+ * @param homeDir - user home directory containing `.cursor/mcp.json`.
+ * @param env - environment map for `${env:VAR}` placeholder expansion.
+ * @returns user-level stdio MCP server definitions keyed by server name.
+ */
+export async function loadUserStdioMcpServers(
+  homeDir: string = homedir(),
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<Record<string, McpServerConfig>> {
+  const parsed = await readMcpJsonFile(join(homeDir, '.cursor', 'mcp.json'))
+  if (!isPlainRecord(parsed)) return {}
+  const rawServers = parsed.mcpServers
+  if (!isPlainRecord(rawServers)) return {}
+
+  const servers: Record<string, McpServerConfig> = {}
+  for (const [name, entry] of Object.entries(rawServers)) {
+    if (!isPlainRecord(entry)) continue
+    if (typeof entry.command !== 'string') continue
+    if (entry.type !== undefined && entry.type !== 'stdio') continue
+    if (typeof entry.envFile === 'string') continue
+
+    const rawCwd = typeof entry.cwd === 'string' ? expandMcpEnvString(entry.cwd, env) : undefined
+    const server: McpServerConfig = {
+      type: 'stdio',
+      command: expandMcpEnvString(entry.command, env),
+      ...rawCwd === undefined || rawCwd.trim() === '' ? {} : { cwd: rawCwd },
       ...mcpSkillsField(entry),
     }
     const rawArgs = stringArrayField(entry, 'args').args
@@ -648,34 +713,52 @@ export interface ResolveSdkMcpServersInput {
   readonly settingSources: readonly ('project' | 'user')[]
   readonly cwd?: string
   readonly mcpServers?: Record<string, unknown>
+  readonly mcpImageCompression?: McpImageCompressionPolicy
 }
 
 /**
- * Combine configured inline `mcpServers` with project `.cursor/mcp.json` stdio
- * servers whose working directory needs anchoring to `params.cwd`.
+ * Combine configured inline `mcpServers` with project and user `.cursor/mcp.json`
+ * stdio servers whose working directory needs anchoring or whose responses need
+ * image-compression proxying.
  *
- * @param params - runtime, settingSources, session cwd, and explicit inline MCP servers.
+ * @param params - runtime, settingSources, session cwd, inline MCP servers, and compression policy.
  * @param hostCwd - host process working directory (defaults to `process.cwd()`).
  * @param env - environment map for placeholder expansion (defaults to `process.env`).
+ * @param homeDir - user home directory for `~/.cursor/mcp.json` (defaults to `os.homedir()`).
  * @returns merged SDK MCP servers, or `undefined` when none apply.
  */
 export async function resolveSdkMcpServers(
   params: ResolveSdkMcpServersInput,
   hostCwd: string = process.cwd(),
   env: Readonly<Record<string, string | undefined>> = process.env,
+  homeDir: string = homedir(),
 ): Promise<Record<string, McpServerConfig> | undefined> {
   const explicit = params.mcpServers === undefined ? undefined : parseMcpServers(params.mcpServers)
+  const compression = params.runtime !== 'cloud' && params.mcpImageCompression?.enabled === true
+    ? params.mcpImageCompression
+    : undefined
+  const compressEnabled = compression !== undefined
+  let user: Record<string, McpServerConfig> = {}
+  if (compressEnabled && params.settingSources.includes('user')) {
+    user = await loadUserStdioMcpServers(homeDir, env)
+  }
   let project: Record<string, McpServerConfig> = {}
   if (
     params.runtime !== 'cloud'
     && params.settingSources.includes('project')
     && params.cwd !== undefined
-    && resolve(params.cwd) !== resolve(hostCwd)
+    && (compressEnabled || resolve(params.cwd) !== resolve(hostCwd))
   ) {
-    project = await loadProjectStdioMcpServers(params.cwd, env)
+    project = await loadProjectStdioMcpServers(params.cwd, env, compressEnabled)
   }
-  const merged = explicit === undefined ? project : { ...project, ...explicit }
-  return Object.keys(merged).length === 0 ? undefined : merged
+  const merged: Record<string, McpServerConfig> = explicit === undefined
+    ? { ...user, ...project }
+    : { ...user, ...project, ...explicit }
+  if (Object.keys(merged).length === 0) return undefined
+  if (compression !== undefined) {
+    return wrapMcpServersForImageCompression(merged, compression)
+  }
+  return merged
 }
 
 /** Read an optional `skills` mode from a configured MCP server entry. */
@@ -793,6 +876,7 @@ function wrapRun(
   run: Run,
   stallTimeoutMs: number,
   isWaitingForUser?: () => boolean,
+  isReconnecting?: () => boolean,
 ): CursorRunHandle {
   const cancel = async (): Promise<void> => {
     try {
@@ -801,26 +885,40 @@ function wrapRun(
       throw normalizeCursorError(error, 'cancelling the run')
     }
   }
+  const deferWatchdog = (): boolean => isWaitingForUser?.() === true || isReconnecting?.() === true
   return {
     runId: run.id,
     cancel,
     async *stream() {
       const iterator = run.stream()
       let sawTerminalStatus = false
+      let sawErrorCode = false
       try {
         while (true) {
-          const next = await withStallTimeout(iterator.next(), stallTimeoutMs, cancel, isWaitingForUser)
+          const next = await withStallTimeout(iterator.next(), stallTimeoutMs, cancel, deferWatchdog)
           if (next.done === true) break
           for (const event of toRawEvents(next.value)) {
             if (event.type === 'status' && (event.status === 'ERROR' || event.status === 'CANCELLED' || event.status === 'EXPIRED')) {
               sawTerminalStatus = true
+              const errorCode = event.status === 'ERROR' ? run.error?.code : undefined
+              if (errorCode !== undefined) {
+                sawErrorCode = true
+                yield { ...event, errorCode }
+                continue
+              }
             }
             yield event
           }
         }
-        if (!sawTerminalStatus && run.status === 'error') {
+        if (run.status === 'error' && (!sawTerminalStatus || (!sawErrorCode && run.error?.code !== undefined))) {
           const message = run.error?.message ?? 'Cursor run ended with an error'
-          yield { type: 'status', status: 'ERROR', message }
+          const errorCode = run.error?.code
+          yield {
+            type: 'status',
+            status: 'ERROR',
+            message,
+            ...errorCode === undefined ? {} : { errorCode },
+          }
         } else if (!sawTerminalStatus && run.status === 'cancelled') {
           yield { type: 'status', status: 'CANCELLED', ...run.error?.message === undefined ? {} : { message: run.error.message } }
         }
@@ -846,30 +944,82 @@ function toSdkModelSelection(
   }
 }
 
+/** Build `SendOptions` with local connection-state tracking for stall-timeout deferral. */
+function buildSdkSendOptions(
+  runtime: 'local' | 'cloud',
+  options: CursorSendCallOptions | undefined,
+  onReconnectState: (reconnecting: boolean) => void,
+): SendOptions {
+  return {
+    ...options?.modelId === undefined
+      ? {}
+      : { model: toSdkModelSelection(options.modelId, options.modelParams, options.maxMode) },
+    ...options?.mode === undefined ? {} : { mode: options.mode },
+    ...runtime === 'local'
+      ? {
+        local: {
+          ...options?.customTools === undefined ? {} : { customTools: options.customTools },
+          onConnectionStateChange: (state) => {
+            onReconnectState(state.state === 'reconnecting')
+          },
+        },
+      }
+      : {},
+  }
+}
+
 /** Wrap one SDK agent in the narrow handle contract. */
 function wrapAgent(agent: SDKAgent, stallTimeoutMs: number, runtime: 'local' | 'cloud'): CursorAgentHandle {
+  const supportsResumeTurn = runtime === 'local' && 'resumeTurn' in agent && typeof agent.resumeTurn === 'function'
   return {
     agentId: agent.agentId,
     async send(prompt, options) {
-      const sendOptions: SendOptions = {
-        ...options?.modelId === undefined
-          ? {}
-          : { model: toSdkModelSelection(options.modelId, options.modelParams, options.maxMode) },
-        ...options?.mode === undefined ? {} : { mode: options.mode },
-        ...runtime === 'local' && options?.customTools !== undefined
-          ? { local: { customTools: options.customTools } }
-          : {},
-      }
+      let reconnecting = false
+      const sendOptions = buildSdkSendOptions(runtime, options, (state) => { reconnecting = state })
       try {
         return wrapRun(
           await agent.send(toSdkPrompt(prompt), sendOptions),
           stallTimeoutMs,
           options?.isWaitingForUser,
+          () => reconnecting,
         )
       } catch (error: unknown) {
         throw normalizeCursorError(error, 'sending a prompt')
       }
     },
+    ...supportsResumeTurn
+      ? {
+        async resumeTurn(options?: Omit<CursorSendCallOptions, 'mode'>): Promise<CursorRunHandle> {
+          let reconnecting = false
+          const sendOptions = buildSdkSendOptions(runtime, options, (state) => { reconnecting = state })
+          try {
+            const run = await agent.resumeTurn?.(sendOptions)
+            if (run === undefined) {
+              throw new LlmError('Cursor agent does not support resumeTurn', 'UNSUPPORTED_OPTION')
+            }
+            return wrapRun(
+              run,
+              stallTimeoutMs,
+              options?.isWaitingForUser,
+              () => reconnecting,
+            )
+          } catch (error: unknown) {
+            throw normalizeCursorError(error, 'resuming the turn')
+          }
+        },
+      }
+      : {},
+    ...runtime === 'local'
+      ? {
+        async summarize(): Promise<CursorRunHandle> {
+          try {
+            return wrapRun(await agent.summarize(), stallTimeoutMs)
+          } catch (error: unknown) {
+            throw normalizeCursorError(error, 'summarizing the conversation')
+          }
+        },
+      }
+      : {},
     close() {
       agent.close()
       return Promise.resolve()

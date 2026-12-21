@@ -73,6 +73,7 @@ The Client plugin combines Session list baselines, `api-session/status` events, 
 
 - [Session UI adapter](../ui-session/README.md) — the parent `ctx.uiSession` service and pending-interaction registration.
 - [Workspace browser](../ui-workspace/README.md) — row menu and reminders.
+- [Session notifications](../ui-session-notifications/README.md) — system notifications for background completion and attention.
 
 -----
 
@@ -97,7 +98,7 @@ Reading state has these operational limits:
 - **Web profiles only** — the row lives in the Web bundle, so profiles without it run no reading service.
 - **Metadata and transport failures** — a failed metadata lookup leaves reading state unchanged. A terminal stream or protocol failure disables reading commands until the page reloads; ordinary carrier loss reconnects automatically.
 - **Unloaded and archived Sessions** — records for Sessions unloaded from memory remain until the service stops; reclaiming them requires a Session deletion lifecycle. Archived rows hide their unread styling and status, read as read, and offer no reading mark in the row menu or shortcut.
-- **Main-view visibility** — main-view retention does not distinguish every settings or auxiliary panel, so acknowledgement can run, and the status table hides the open Session's unacknowledged completion, while such a panel covers the Conversation; that refinement belongs to the notification work.
+- **Main-view visibility** — main-view retention does not distinguish every settings or auxiliary panel, so acknowledgement can run, and the status table hides the open Session's unacknowledged completion, while such a panel covers the Conversation.
 - **No message counts or read receipts for other people** — the state belongs to the Host's owner and records Session-level reminders. LiveShare viewers cannot read or change it.
 
 <a id="dev-note"></a>

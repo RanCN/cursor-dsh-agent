@@ -8,9 +8,76 @@ import type { Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import type { McpImageCompressionPolicy } from './mcp-image-compress.ts'
 
 /** Virtual provider route the Cursor adapter and the loop share. */
 export const CURSOR_PROVIDER_ID = 'cursor-sdk'
+
+/** Recovery policy for failed Cursor runs inside one DSH turn. */
+export interface CursorRecoveryConfig {
+  /** Maximum bounded `resumeTurn()` retries for transient transport or rate-limit errors. */
+  maxTransientRetries: number
+  /** Maximum checkpoint recoveries (`summarize()` or clean agent recreate) for `RESOURCE_EXHAUSTED` / context failures. */
+  maxCheckpointRecoveries: number
+  /** Base exponential backoff delay in milliseconds before retrying a transient failure. */
+  retryBaseDelayMs: number
+}
+
+/** Target dimensions and byte budget when projecting user-attached images for Cursor prompts. */
+export interface CursorPromptImageTargetConfig {
+  /** Maximum long-edge dimension in pixels for prompt image attachments. */
+  maxDimension: number
+  /** Hard encoded byte limit per prompt image attachment. */
+  maxBytes: number
+  /** Preferred encoded byte target for the quality ladder. */
+  targetBytes: number
+}
+
+/** Mutable Schemastery-compatible configuration for local stdio MCP image compression. */
+export interface McpImageCompressionConfig {
+  /** Whether local stdio MCP image compression is active. */
+  enabled: boolean
+  /** Maximum long-edge pixel dimension before downscaling. */
+  maxDimension: number
+  /** Preferred encoded byte target; the quality ladder stops at the first fit. */
+  targetBytes: number
+  /** Hard per-image byte ceiling; images still above this are spilled and rejected. */
+  maxBytes: number
+  /** Hard cumulative inline image byte ceiling inside the sliding window. */
+  maxWindowBytes: number
+  /** Hard cumulative inline image count inside the sliding window. */
+  maxWindowImages: number
+  /** Sliding-window duration in milliseconds for cumulative inline image budgets. */
+  windowMs: number
+  /** Ordered lossy quality ladder (highest to lowest, 1-100). */
+  qualities: number[]
+  /** Server names excluded from proxy wrapping. */
+  excludeServers: string[]
+}
+
+const DEFAULT_MCP_IMAGE_COMPRESSION: McpImageCompressionPolicy = {
+  enabled: true,
+  maxDimension: 1024,
+  targetBytes: 100_000,
+  maxBytes: 150_000,
+  maxWindowBytes: 400_000,
+  maxWindowImages: 6,
+  windowMs: 600_000,
+  qualities: [80, 65, 50],
+  excludeServers: [],
+}
+
+const DEFAULT_RECOVERY_CONFIG: CursorRecoveryConfig = {
+  maxTransientRetries: 1,
+  maxCheckpointRecoveries: 1,
+  retryBaseDelayMs: 1_500,
+}
+
+const DEFAULT_PROMPT_IMAGE_TARGET: CursorPromptImageTargetConfig = {
+  maxDimension: 1024,
+  maxBytes: 256_000,
+  targetBytes: 150_000,
+}
 
 /** One selectable reasoning effort level advertised for a Cursor model. */
 export interface CursorReasoningEffortConfig {
@@ -80,16 +147,31 @@ export interface Config {
   modelSwitchPolicy: 'recreate' | 'pass-through'
   /** Bound on the history prefix replayed into a recreated Cursor agent. */
   bootstrapHistoryMaxChars: number
+  /** Local stdio MCP screenshot compression and dual inline-budget guard settings. */
+  mcpImageCompression?: McpImageCompressionConfig
+  /** In-turn transient retry and poisoned-checkpoint recovery settings. */
+  recovery?: CursorRecoveryConfig
+  /** Compression budget when projecting user-attached images into Cursor prompts. */
+  promptImageTarget?: CursorPromptImageTargetConfig
 }
 
 /** Config after defaults are materialized and load-time checks passed. */
-export interface ResolvedCursorConfig extends Omit<Config, 'defaultCwd' | 'mcpServers' | 'bindingFallbackPath'> {
+export interface ResolvedCursorConfig extends Omit<
+  Config,
+  'defaultCwd' | 'mcpServers' | 'bindingFallbackPath' | 'mcpImageCompression' | 'recovery' | 'promptImageTarget'
+> {
   /** Explicit working directory, or undefined when the Session header owns it. */
   defaultCwd: string | undefined
   /** Explicit inline MCP servers, or undefined when none were supplied. */
   mcpServers: Record<string, unknown> | undefined
   /** Explicit fallback path, or undefined when the store stays in memory. */
   bindingFallbackPath: string | undefined
+  /** Resolved local stdio MCP image compression and inline-budget policy. */
+  mcpImageCompression: McpImageCompressionPolicy
+  /** Resolved in-turn failure recovery policy. */
+  recovery: CursorRecoveryConfig
+  /** Resolved prompt image attachment projection target. */
+  promptImageTarget: CursorPromptImageTargetConfig
 }
 
 /** Schemastery schema for {@link Config}. */
@@ -123,6 +205,27 @@ export const cursorLoopConfigSchema: z<Config> = z.object({
     .description('How a model switch reaches an already bound Cursor agent.'),
   bootstrapHistoryMaxChars: z.number().min(0).default(8_000)
     .description('Bound on the history prefix replayed into a recreated Cursor agent.'),
+  mcpImageCompression: z.object({
+    enabled: z.boolean().default(DEFAULT_MCP_IMAGE_COMPRESSION.enabled),
+    maxDimension: z.number().min(64).default(DEFAULT_MCP_IMAGE_COMPRESSION.maxDimension),
+    targetBytes: z.number().min(1_024).default(DEFAULT_MCP_IMAGE_COMPRESSION.targetBytes),
+    maxBytes: z.number().min(1_024).default(DEFAULT_MCP_IMAGE_COMPRESSION.maxBytes),
+    maxWindowBytes: z.number().min(0).default(DEFAULT_MCP_IMAGE_COMPRESSION.maxWindowBytes),
+    maxWindowImages: z.number().min(0).default(DEFAULT_MCP_IMAGE_COMPRESSION.maxWindowImages),
+    windowMs: z.number().min(1_000).default(DEFAULT_MCP_IMAGE_COMPRESSION.windowMs),
+    qualities: z.array(z.number().min(1).max(100)).default([...DEFAULT_MCP_IMAGE_COMPRESSION.qualities]),
+    excludeServers: z.array(z.string().min(1)).default([]),
+  }).description('Local stdio MCP image compression and inline-budget guard policy.'),
+  recovery: z.object({
+    maxTransientRetries: z.number().min(0).default(DEFAULT_RECOVERY_CONFIG.maxTransientRetries),
+    maxCheckpointRecoveries: z.number().min(0).default(DEFAULT_RECOVERY_CONFIG.maxCheckpointRecoveries),
+    retryBaseDelayMs: z.number().min(0).default(DEFAULT_RECOVERY_CONFIG.retryBaseDelayMs),
+  }).description('In-turn retry and poisoned-checkpoint recovery policy for failed Cursor runs.'),
+  promptImageTarget: z.object({
+    maxDimension: z.number().min(64).default(DEFAULT_PROMPT_IMAGE_TARGET.maxDimension),
+    maxBytes: z.number().min(1_024).default(DEFAULT_PROMPT_IMAGE_TARGET.maxBytes),
+    targetBytes: z.number().min(1_024).default(DEFAULT_PROMPT_IMAGE_TARGET.targetBytes),
+  }).description('Target dimensions and byte limits when sending user-attached images to Cursor.'),
 })
 
 const DEFAULT_REASONING_EFFORTS: CursorReasoningEffortConfig[] = [
@@ -231,10 +334,39 @@ export function resolveCursorConfig(config: Config): ResolvedCursorConfig {
       'INVALID_CONFIG',
     )
   }
+  const mcpImageCompression: McpImageCompressionPolicy = {
+    ...DEFAULT_MCP_IMAGE_COMPRESSION,
+    ...config.mcpImageCompression,
+    qualities: config.mcpImageCompression?.qualities ?? [...DEFAULT_MCP_IMAGE_COMPRESSION.qualities],
+    excludeServers: config.mcpImageCompression?.excludeServers ?? [],
+  }
+  if (mcpImageCompression.targetBytes > mcpImageCompression.maxBytes) {
+    throw new HarnessError(
+      'cursor agent loop: mcpImageCompression.targetBytes must not exceed mcpImageCompression.maxBytes',
+      'INVALID_CONFIG',
+    )
+  }
+  const promptImageTarget: CursorPromptImageTargetConfig = {
+    ...DEFAULT_PROMPT_IMAGE_TARGET,
+    ...config.promptImageTarget,
+  }
+  if (promptImageTarget.targetBytes > promptImageTarget.maxBytes) {
+    throw new HarnessError(
+      'cursor agent loop: promptImageTarget.targetBytes must not exceed promptImageTarget.maxBytes',
+      'INVALID_CONFIG',
+    )
+  }
+  const recovery: CursorRecoveryConfig = {
+    ...DEFAULT_RECOVERY_CONFIG,
+    ...config.recovery,
+  }
   return {
     ...config,
     defaultCwd: config.defaultCwd,
     mcpServers: config.mcpServers,
     bindingFallbackPath: config.bindingFallbackPath,
+    mcpImageCompression,
+    recovery,
+    promptImageTarget,
   }
 }

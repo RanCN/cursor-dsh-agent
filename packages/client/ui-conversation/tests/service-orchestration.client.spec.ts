@@ -1088,7 +1088,7 @@ it('captures run mode and queue intent at submission before later projection cha
   const track = vi.fn()
   b.runtime.ctx.provide('productAnalytics', { enabled: true, track } as never)
   try {
-    await b.runtime.sessions.setProjection('s1', 'plan', { active: true, pending: false })
+    await b.runtime.sessions.setProjection('s1', 'plan', { active: true, pending: false, latestCallId: null })
     await b.runtime.sessions.setProjection('s1', 'goal', { goal: { phase: 'active' } })
     await b.runtime.sessions.setProjection('s1', 'modelSelection', { next: { provider: 'fixture', model: 'model', reasoningEffort: 'high' }, lastUsed: null })
     await b.runtime.sessions.updateSessionSnapshot('s1', (state) => { state.running = true; state.blank = false })
@@ -1098,7 +1098,7 @@ it('captures run mode and queue intent at submission before later projection cha
       session_id: 's1', model_name: 'fixture/model', thinking_effort: 'high', run_mode: 'plan', msg_type: 'queue',
       is_new_session: false,
     }, expect.any(Number))
-    await b.runtime.sessions.setProjection('s1', 'plan', { active: false, pending: false })
+    await b.runtime.sessions.setProjection('s1', 'plan', { active: false, pending: false, latestCallId: null })
     expect(track).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(track.mock.calls)).not.toContain('private prompt')
   } finally { await b.runtime.dispose() }

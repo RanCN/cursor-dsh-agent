@@ -441,8 +441,8 @@ describe('sidechat.fork', () => {
     // The side conversation shows no todo list and is out of plan mode while the source keeps both.
     expect(ctx.sessionProjections.getProjections(child.session, ['todos']).values.todos).toEqual([])
     expect(ctx.sessionProjections.getProjections(source.session, ['todos']).values.todos).toEqual(PLAN)
-    expect(ctx.sessionProjections.getProjections(child.session, ['plan']).values.plan).toEqual({ active: false, pending: false })
-    expect(ctx.sessionProjections.getProjections(source.session, ['plan']).values.plan).toEqual({ active: true, pending: false })
+    expect(ctx.sessionProjections.getProjections(child.session, ['plan']).values.plan).toEqual({ active: false, pending: false, latestCallId: null })
+    expect(ctx.sessionProjections.getProjections(source.session, ['plan']).values.plan).toEqual({ active: true, pending: false, latestCallId: null })
     const requestCount = adapter.requests.length
     child.followup(message('C'))
     await child.whenIdle()
@@ -522,7 +522,7 @@ describe('sidechat.fork', () => {
       data: { operation: 'clear', cleared: { id: goalId, revision: 2 } },
     })
     expect(ctx.sessionProjections.getProjections(child, ['plan', 'goal']).values).toEqual({
-      plan: { active: false, pending: false },
+      plan: { active: false, pending: false, latestCallId: null },
       goal: null,
     })
     expect(ctx.sessionProjections.getProjections(source, ['plan', 'goal']).values).toMatchObject({

@@ -49,6 +49,8 @@ export const DESKTOP_IPC = {
   sharedTexture: 'dsh-desktop:shared-texture',
   sharedTextureImported: 'dsh-desktop:shared-texture-imported',
   sharedTextureReleased: 'dsh-desktop:shared-texture-released',
+  sessionNotificationShow: 'dsh-desktop:session-notification-show',
+  sessionNotificationClick: 'dsh-desktop:session-notification-click',
 } as const
 
 /** Desktop release update state rendered by desktop-owned UI. */
@@ -117,6 +119,11 @@ export interface DshDesktopProductApi {
     status(): Promise<DesktopUpdatePresentation>
     open(): Promise<void>
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
+  }
+  /** Native Session completion and attention notifications owned by the Desktop shell. */
+  readonly notifications: {
+    show(request: { sessionId: string; title: string; body: string }): Promise<void>
+    subscribe(listener: (sessionId: string) => void): () => void
   }
 }
 

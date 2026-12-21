@@ -35,6 +35,7 @@ export type {
   UserQuestionState,
 } from './types.ts'
 export { isTimedAskUserQuestionSchema, TIMED_WAIT_PARAMETER } from './projection.ts'
+export { approveHeldPlanReview, askPlanReview, holdPlanReview } from './pending-plan-review.ts'
 
 /** Request for a human answer. */
 export interface AskUserQuestionRequest extends AskUserQuestionRequestEvent {}

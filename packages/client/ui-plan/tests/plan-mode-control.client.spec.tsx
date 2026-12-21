@@ -40,23 +40,23 @@ describe('PlanChip', () => {
     const absent = setup(undefined)
     expect(absent.view.container.innerHTML).toBe('')
     cleanup()
-    const inactive = setup({ active: false, pending: false })
+    const inactive = setup({ active: false, pending: false, latestCallId: null })
     expect(inactive.view.container.innerHTML).toBe('')
     cleanup()
-    const leaving = setup({ active: true, pending: true })
+    const leaving = setup({ active: true, pending: true, latestCallId: null })
     expect(leaving.view.container.innerHTML).toBe('')
   })
 
   it('renders the Plan status for active and pending-entry targets', () => {
-    setup({ active: true, pending: false })
+    setup({ active: true, pending: false, latestCallId: null })
     expect(chip().textContent).toBe('计划')
     cleanup()
-    setup({ active: false, pending: true })
+    setup({ active: false, pending: true, latestCallId: null })
     expect(chip().textContent).toBe('计划')
   })
 
   it('leads with the plan glyph and swaps in the circled close only while hovered', () => {
-    setup({ active: true, pending: false })
+    setup({ active: true, pending: false, latestCallId: null })
     // Glyph-then-label like the sibling access-mode trigger; the two glyphs
     // share one slot and CSS shows exactly one of them, so no trailing cross.
     const glyphs = chip().querySelectorAll('svg')
@@ -73,20 +73,20 @@ describe('PlanChip', () => {
   it('executes /plan off once and follows the projection down', async () => {
     let resolve!: (value: string | null) => void
     const exitPlanMode = vi.fn(() => new Promise<string | null>((done) => { resolve = done }))
-    const { store } = setup({ active: true, pending: false }, exitPlanMode)
+    const { store } = setup({ active: true, pending: false, latestCallId: null }, exitPlanMode)
     fireEvent.click(chip())
     expect(exitPlanMode).toHaveBeenCalledTimes(1)
     fireEvent.click(chip())
     expect(exitPlanMode).toHaveBeenCalledTimes(1)
     resolve(null)
-    store.set({ value: { active: true, pending: true } })
+    store.set({ value: { active: true, pending: true, latestCallId: null } })
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: '计划模式已开启，按下关闭' })).toBeNull()
     })
   })
 
   it('disables under the locked owner prop', () => {
-    setup({ active: true, pending: false }, vi.fn(), true)
+    setup({ active: true, pending: false, latestCallId: null }, vi.fn(), true)
     expect((chip() as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -95,7 +95,7 @@ describe('PlanChip', () => {
       .mockResolvedValueOnce('host said no')
       .mockRejectedValueOnce(new Error('network down'))
       .mockRejectedValueOnce('socket closed')
-    setup({ active: true, pending: false }, exitPlanMode)
+    setup({ active: true, pending: false, latestCallId: null }, exitPlanMode)
     fireEvent.click(chip())
     expect((await screen.findByText('退出计划模式失败')).getAttribute('title')).toBe('host said no')
     expect(chip()).toBeTruthy()
@@ -110,7 +110,7 @@ describe('PlanChip', () => {
   it('ignores in-flight fulfillment and rejection after unmount', () => {
     let resolve!: (value: string | null) => void
     const successful = setup(
-      { active: true, pending: false },
+      { active: true, pending: false, latestCallId: null },
       vi.fn(() => new Promise<string | null>((done) => { resolve = done })),
     )
     fireEvent.click(chip())
@@ -119,7 +119,7 @@ describe('PlanChip', () => {
 
     let reject!: (reason: unknown) => void
     const exitPlanMode = vi.fn(() => new Promise<string | null>((_done, fail) => { reject = fail }))
-    const { view } = setup({ active: true, pending: false }, exitPlanMode)
+    const { view } = setup({ active: true, pending: false, latestCallId: null }, exitPlanMode)
     fireEvent.click(chip())
     view.unmount()
     expect(() => { reject(new Error('late')) }).not.toThrow()

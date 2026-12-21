@@ -246,6 +246,8 @@ export class CursorAgentLoop extends Service {
       defaultModel: this.config.defaultModel,
       defaultCwd: this.config.defaultCwd,
       modelSwitchPolicy: this.config.modelSwitchPolicy,
+      recovery: this.config.recovery,
+      promptImageTarget: this.config.promptImageTarget,
     }
   }
 

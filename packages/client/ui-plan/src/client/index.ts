@@ -17,7 +17,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import { extractMarkdownPlainText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import { PlanCards, PlanReviewOpen, type PlanCardsInjected, type PlanOpenInjected, type PlanReviewOpenInjected } from './PlanCard.tsx'
+import { PlanCards, PlanReviewOpen, type PlanApproveInjected, type PlanCardsInjected, type PlanOpenInjected, type PlanReviewOpenInjected } from './PlanCard.tsx'
 import { PlanPreview, PlanTitle } from './PlanPreview.tsx'
 import { planDefinition } from './plan-definition.ts'
 import { planResourceProvider } from './plan-resource.ts'
@@ -74,6 +74,16 @@ export function apply(ctx: ClientContext): void {
       ctx.sidebarRight.openResource(planAddress({ session, callId }))
     },
   })
+  const approve = (sessionId: SessionId): PlanApproveInjected => ({
+    // Failure strings stay English (error-surface policy: not localized).
+    approvePlan: async () => {
+      const result = await ctx.remote.commands.execute(sessionId, '/plan approve', [])
+      if (!result.ok) return `${result.error.message} (${result.error.code})`
+      if (result.value === undefined) return 'unknown command: /plan approve'
+      if (result.value.result.kind === 'error') return result.value.result.text
+      return null
+    },
+  })
   const reviewWindow = randomUUID()
   const reviewStore = createPlanReviewStore()
   ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
@@ -84,6 +94,7 @@ export function apply(ctx: ClientContext): void {
       const chat = ctx.uiConversation.binding(binding).target('chat')
       return {
         ...open(sessionId),
+        ...approve(sessionId),
         keyedHooks: {
           plans: (turn) => {
             const snapshot = chat.getSnapshot()
@@ -108,6 +119,7 @@ export function apply(ctx: ClientContext): void {
   }, PlanReviewOpen))
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: previewId, locale: NS,
+    inject: (sessionId: SessionId): PlanApproveInjected => approve(sessionId),
   }, PlanPreview))
   ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title', key: previewId,

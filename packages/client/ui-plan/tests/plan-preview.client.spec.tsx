@@ -29,6 +29,17 @@ function planHook(plans: readonly typeof plan[]): Parameters<typeof PlanCards>[0
   const source = createSnapshotStore(plans)
   return keyedObservableHook(() => source) as Parameters<typeof PlanCards>[0]['usePlans']
 }
+function planCardsProps(extra: Partial<Parameters<typeof PlanCards>[0]> = {}): Parameters<typeof PlanCards>[0] {
+  return {
+    turn: { turn: 1 }, usePlans: planHook([plan]), t, openPlan: vi.fn(),
+    approvePlan: vi.fn(() => Promise.resolve(null)),
+    useProjection: () => ({ active: false, pending: false, latestCallId: plan.callId }),
+    ...extra,
+  } as Parameters<typeof PlanCards>[0]
+}
+function planPreviewProps(props: object): Parameters<typeof PlanPreview>[0] {
+  return props as Parameters<typeof PlanPreview>[0]
+}
 /** The opener's props share; each test supplies the on-screen Session hook beside it. */
 function reviewProps(review: { plan: string; callId?: typeof plan.callId }, openReview: Mock, store: ReturnType<ReturnType<typeof createPlanReviewStore>['create']>) {
   return { review, requestKey: 'question:1', t, openReview, actions: store.actions,
@@ -122,7 +133,8 @@ it('projects native and PTC submissions into their resolved turns without duplic
   expect(snapshot.nodes.values()).toHaveLength(3)
   const props = { turn: { turn: 1 },
     usePlans: keyedObservableHook(turn => snapshot.nodes.turnDataSource(Number(turn), 'submitted-plan')) as Parameters<typeof PlanCards>[0]['usePlans'],
-    t, openPlan: vi.fn(),
+    t, openPlan: vi.fn(), approvePlan: vi.fn(() => Promise.resolve(null)),
+    useProjection: () => ({ active: false, pending: false, latestCallId: null }),
   } as Parameters<typeof PlanCards>[0]
   const view = render(<PlanCards {...props} />)
   expect(view.container.querySelectorAll('[data-plan-card]')).toHaveLength(2)
@@ -155,7 +167,8 @@ it('updates plan cards only for their Turn’s plan data and preserves invocatio
   const changed = vi.fn()
   const unsubscribe = source.subscribe(changed)
   const props = {
-    turn: turn(1), t, openPlan: vi.fn(),
+    turn: turn(1), t, openPlan: vi.fn(), approvePlan: vi.fn(() => Promise.resolve(null)),
+    useProjection: () => ({ active: false, pending: false, latestCallId: null }),
     useChat: () => { throw new Error('PlanCards must not subscribe to the complete Chat') },
     usePlans: keyedObservableHook(key => store.turnDataSource(Number(key), 'submitted-plan')),
   } as Parameters<typeof PlanCards>[0]
@@ -172,7 +185,7 @@ it('updates plan cards only for their Turn’s plan data and preserves invocatio
     })
     expect(changed).not.toHaveBeenCalled()
     expect(source.getSnapshot()).toBe(original)
-    expect(screen.getAllByRole('button')).toHaveLength(2)
+    expect(view.container.querySelectorAll('[data-plan-card]')).toHaveLength(2)
 
     const earlier = node('Earlier plan', 5)
     act(() => {
@@ -181,9 +194,9 @@ it('updates plan cards only for their Turn’s plan data and preserves invocatio
     })
     expect(changed).toHaveBeenCalledOnce()
     expect(source.getSnapshot()).toEqual([earlier.data, first.data, second.data])
-    expect(screen.getAllByRole('button').map(button => button.getAttribute('data-plan-card')))
+    expect([...view.container.querySelectorAll('[data-plan-card]')].map(card => card.getAttribute('data-plan-card')))
       .toEqual(['Earlier plan', 'First plan', 'Second plan'])
-    fireEvent.click(screen.getAllByRole('button')[0]!)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[0]!)
     expect(props.openPlan).toHaveBeenCalledWith(earlier.data.callId)
 
     act(() => {
@@ -208,12 +221,15 @@ describe('plan entry points and document', () => {
       const openPlan = vi.fn()
       const props = { turn: { turn: 1 }, usePlans: planHook([plan]), seq: 30,
         t: makeTranslate(dictionary, commonEn), openPlan,
+        approvePlan: vi.fn(() => Promise.resolve(null)),
+        useProjection: () => ({ active: false, pending: false, latestCallId: plan.callId }),
       } as Parameters<typeof PlanCards>[0]
       const view = render(<PlanCards {...props} />)
       expect(openPlan).not.toHaveBeenCalled()
       expect(screen.getByText(dictionary['preview.action'])).toBeTruthy()
+      expect(screen.queryByText(dictionary['preview.execute'])).toBeNull()
       expect(screen.queryByText('Implement')).toBeNull()
-      fireEvent.click(screen.getByRole('button'))
+      fireEvent.click(screen.getByRole('button', { name: dictionary['preview.action'] }))
       expect(openPlan).toHaveBeenCalledWith(plan.callId)
       expect(screen.getByText(plan.title)).toBeTruthy()
       view.unmount()
@@ -223,15 +239,81 @@ describe('plan entry points and document', () => {
     const revised = { ...plan, callId: 'call:2' as typeof plan.callId, title: 'Second plan' }
     const plans = [plan, revised, { ...revised, callId: 'call:3' as typeof plan.callId }]
     const openPlan = vi.fn()
-    const props = { turn: { turn: 1 }, usePlans: planHook(plans), t, openPlan } as Parameters<typeof PlanCards>[0]
+    const props = { turn: { turn: 1 }, usePlans: planHook(plans), t, openPlan,
+      approvePlan: vi.fn(() => Promise.resolve(null)),
+      useProjection: () => ({ active: false, pending: false, latestCallId: null }),
+    } as Parameters<typeof PlanCards>[0]
     const view = render(<PlanCards {...props} />)
-    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([
+    expect([...view.container.querySelectorAll('[data-plan-card]')].map(card => card.textContent)).toEqual([
       expect.stringContaining(plan.title), expect.stringContaining(revised.title), expect.stringContaining(revised.title),
     ])
-    fireEvent.click(screen.getAllByRole('button')[1]!)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[1]!)
     expect(openPlan).toHaveBeenCalledWith('call:2')
     view.rerender(<PlanCards {...{ ...props, usePlans: planHook([]) }} />)
     expect(view.container.innerHTML).toBe('')
+  })
+  it('shows Execute only on the latest unapproved plan while plan mode is active', async () => {
+    const approvePlan = vi.fn(() => Promise.resolve(null))
+    const props = planCardsProps({
+      approvePlan,
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })
+    render(<PlanCards {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    expect(approvePlan).toHaveBeenCalledOnce()
+    await act(async () => { await Promise.resolve() })
+    expect(props.openPlan).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open plan: Keep this plan' }))
+    expect(props.openPlan).toHaveBeenCalledWith(plan.callId)
+  })
+  it('reports a rejected Execute action', async () => {
+    const approvePlan = vi.fn(() => Promise.reject(new Error('transport down')))
+    render(<PlanCards {...planCardsProps({
+      approvePlan,
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    expect(await screen.findByRole('status')).toHaveProperty('title', 'transport down')
+    cleanup()
+    render(<PlanCards {...planCardsProps({
+      approvePlan: vi.fn(() => Promise.reject('offline')),
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    expect(await screen.findByRole('status')).toHaveProperty('title', 'offline')
+  })
+  it('ignores Execute settlement after the card unmounts', async () => {
+    let settle: ((value: string | null) => void) | undefined
+    const approvePlan = vi.fn(() => new Promise<string | null>((resolve) => { settle = resolve }))
+    const view = render(<PlanCards {...planCardsProps({
+      approvePlan,
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    view.unmount()
+    settle?.(null)
+    let reject: ((reason: unknown) => void) | undefined
+    const failing = vi.fn(() => new Promise<string | null>((_resolve, rejectPromise) => { reject = rejectPromise }))
+    const again = render(<PlanCards {...planCardsProps({
+      approvePlan: failing,
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    again.unmount()
+    reject?.(new Error('late'))
+  })
+  it('keeps historical cards read-only and reports Execute failures', async () => {
+    const revised = { ...plan, callId: 'call:2' as typeof plan.callId, title: 'Second plan' }
+    const approvePlan = vi.fn(() => Promise.resolve('No submitted plan to approve.'))
+    render(<PlanCards {...planCardsProps({
+      usePlans: planHook([plan, revised]),
+      approvePlan,
+      useProjection: () => ({ active: true, pending: false, latestCallId: revised.callId }),
+    })} />)
+    expect(screen.queryByRole('button', { name: 'Execute plan: Keep this plan' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Second plan' }))
+    expect(await screen.findByRole('status')).toHaveProperty('textContent', 'Failed to execute plan')
+    expect(approvePlan).toHaveBeenCalledOnce()
   })
   it.each([true, false])('opens once, preserves manual closure, and reopens a review (logged: %s)', (logged) => {
     const openReview = vi.fn()
@@ -286,11 +368,18 @@ describe('plan entry points and document', () => {
     expect(isReviewPreviewAddress(address)).toBe(true)
     expect(isReviewPreviewAddress(planAddress(target))).toBe(false)
     const props = { t, useResource: () => ({ status: 'none' }),
+      approvePlan: vi.fn(() => Promise.resolve(null)),
+      useProjection: () => ({ active: false, pending: false, latestCallId: null }),
       useTabInfo: () => ({ tab: { title: 'Plan', navigation: { address, params: { planReview: { title: plan.title, markdown } } } } }),
     }
     const view = render(<PlanPreview {...props as unknown as Parameters<typeof PlanPreview>[0]} />)
     expect(screen.getByRole('heading', { name: plan.title })).toBeTruthy()
     expect(screen.getByText('Implement')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Execute plan: Keep this plan' })).toBeNull()
+    view.rerender(<PlanPreview {...planPreviewProps({ ...props,
+      useProjection: () => ({ active: true, pending: false, latestCallId: null }),
+    })} />)
+    expect(screen.getByRole('button', { name: 'Execute plan: Keep this plan' })).toBeTruthy()
     view.rerender(<PlanTitle {...props as unknown as Parameters<typeof PlanTitle>[0]} />)
     expect(screen.getByText(plan.title)).toBeTruthy()
     view.rerender(<PlanPreview {...{ ...props,
@@ -306,14 +395,59 @@ describe('plan entry points and document', () => {
     } as unknown as Parameters<typeof PlanPreview>[0]} />)
     expect(screen.getByRole('status').textContent).toBe(en['preview.expired'])
   })
-  it('shows restored Markdown and its heading as the tab title', () => {
+  it('shows restored Markdown and its heading as the tab title', async () => {
     const props = {
-      t, useTabInfo: () => ({ tab: { title: 'Plan', navigation: { address: planAddress(target) } } }),
+      t, approvePlan: vi.fn(() => Promise.resolve(null)),
+      useProjection: () => ({ active: false, pending: false, latestCallId: plan.callId }),
+      useTabInfo: () => ({ tab: { title: 'Plan', navigation: { address: planAddress(target) } } }),
       useResource: () => ({ status: 'live', value: plan }),
     }
     render(<PlanPreview {...props as unknown as Parameters<typeof PlanPreview>[0]} />)
     expect(screen.getByRole('heading', { name: plan.title })).toBeTruthy()
     expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Execute plan: Keep this plan' })).toBeNull()
+    cleanup()
+    const approvePlan = vi.fn(() => Promise.resolve(null))
+    render(<PlanPreview {...planPreviewProps({ ...props, approvePlan,
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    expect(approvePlan).toHaveBeenCalledOnce()
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByRole('button', { name: 'Execute plan: Keep this plan' })).not.toHaveProperty('disabled', true)
+    cleanup()
+    render(<PlanPreview {...planPreviewProps({ ...props, approvePlan: vi.fn(() => Promise.reject('nope')),
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    expect(await screen.findByRole('status')).toHaveProperty('title', 'nope')
+    cleanup()
+    render(<PlanPreview {...planPreviewProps({ ...props, approvePlan: vi.fn(() => Promise.reject(new Error('preview down'))),
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    expect(await screen.findByRole('status')).toHaveProperty('title', 'preview down')
+    cleanup()
+    let settlePreview: ((value: string | null) => void) | undefined
+    const pendingPreview = render(<PlanPreview {...planPreviewProps({ ...props,
+      approvePlan: vi.fn(() => new Promise<string | null>((resolve) => { settlePreview = resolve })),
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    pendingPreview.unmount()
+    expect(settlePreview).toBeTypeOf('function')
+    settlePreview?.(null)
+    await Promise.resolve()
+    let rejectPreview: ((reason: unknown) => void) | undefined
+    const failingPreview = render(<PlanPreview {...planPreviewProps({ ...props,
+      approvePlan: vi.fn(() => new Promise<string | null>((_resolve, reject) => { rejectPreview = reject })),
+      useProjection: () => ({ active: true, pending: false, latestCallId: plan.callId }),
+    })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Execute plan: Keep this plan' }))
+    failingPreview.unmount()
+    expect(rejectPreview).toBeTypeOf('function')
+    rejectPreview?.(new Error('late preview'))
+    await Promise.resolve()
     cleanup()
     render(<PlanTitle {...props as unknown as Parameters<typeof PlanTitle>[0]} />)
     expect(screen.getByText(plan.title)).toBeTruthy()
@@ -325,6 +459,8 @@ describe('plan entry points and document', () => {
   })
   it.each([en, zh])('localizes plan failures and unavailable providers', (dictionary) => {
     const props = { t: makeTranslate(dictionary, commonEn),
+      approvePlan: vi.fn(() => Promise.resolve(null)),
+      useProjection: () => ({ active: false, pending: false, latestCallId: null }),
       useTabInfo: () => ({ tab: { title: 'Plan', navigation: { address: planAddress(target) } } }),
     }
     const view = render(<PlanPreview {...{ ...props, useResource: () => ({ status: 'loading' }) } as unknown as Parameters<typeof PlanPreview>[0]} />)

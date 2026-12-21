@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session notifications",
+    "description": "Notify when a session finishes or needs you while the window is in the background."
+  }
+}

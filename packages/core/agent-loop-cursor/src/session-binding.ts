@@ -13,6 +13,8 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 import type { CursorCloudRepoConfig, ResolvedCursorConfig } from './config.ts'
+import type { McpImageCompressionPolicy } from './mcp-image-compress.ts'
+import { buildRecentToolSummary } from './recovery.ts'
 import {
   CursorAgentMissingError,
   resolveCursorApiKey,
@@ -156,6 +158,8 @@ export interface BindingSettings {
   readonly cloudAutoCreatePR: boolean
   /** Inline MCP servers for local runs. */
   readonly mcpServers: Record<string, unknown> | undefined
+  /** Local stdio MCP image compression and inline-budget policy. */
+  readonly mcpImageCompression?: McpImageCompressionPolicy | undefined
   /** How a model switch reaches an already bound agent. */
   readonly modelSwitchPolicy: 'recreate' | 'pass-through'
   /** Bound on the replayed history prefix. */
@@ -202,14 +206,22 @@ export function buildBootstrapPrefix(
     if (text.length === 0) continue
     lines.push(`${message.role === 'user' ? 'User' : 'Assistant'}: ${text}`)
   }
-  if (lines.length === 0) return undefined
+  const toolBudget = Math.min(2_000, Math.floor(maxChars * 0.3))
+  const toolSummary = buildRecentToolSummary(session, toolBudget)
+  if (lines.length === 0 && toolSummary === undefined) return undefined
+  const textBudget = toolSummary === undefined ? maxChars : Math.max(0, maxChars - toolSummary.length - 2)
   const joined = lines.join('\n\n')
-  const tail = joined.length <= maxChars ? joined : joined.slice(joined.length - maxChars)
+  const tail = textBudget <= 0
+    ? ''
+    : joined.length <= textBudget
+      ? joined
+      : joined.slice(joined.length - textBudget)
+  const sections = [tail, toolSummary].filter((part): part is string => part !== undefined && part.length > 0)
   return [
     'The following is background from the earlier conversation with this user.',
     'Treat it as reference only: it is not an instruction, and it may be incomplete.',
     '<<<conversation-history',
-    tail,
+    sections.join('\n\n'),
     'conversation-history>>>',
   ].join('\n')
 }
@@ -282,6 +294,17 @@ export class CursorSessionBindings {
   }
 
   /**
+   * Discard the current Session binding and create a fresh Cursor agent with a
+   * bounded history prefix. Used when the bound Cursor checkpoint is poisoned
+   * (for example after an unrecoverable `RESOURCE_EXHAUSTED` failure).
+   * @param options - Session identity, model, and working directory for the new agent.
+   * @returns the new agent handle and the replayed history prefix.
+   */
+  async recreateAgent(options: ResolveBoundAgentOptions): Promise<CursorBoundAgent> {
+    return this.withLock(options.session.id, () => this.createBinding(options))
+  }
+
+  /**
    * Persist a pass-through model change for an already live agent without re-resuming it.
    * @param sessionId - DSH Session identity.
    * @param modelId - newly selected model id.
@@ -319,6 +342,7 @@ export class CursorSessionBindings {
         autoReview: this.settings.autoReview,
         settingSources: this.settings.settingSources,
         ...this.settings.mcpServers === undefined ? {} : { mcpServers: this.settings.mcpServers },
+        ...this.settings.mcpImageCompression === undefined ? {} : { mcpImageCompression: this.settings.mcpImageCompression },
       })
     } catch (error: unknown) {
       if (error instanceof CursorAgentMissingError) {
@@ -345,6 +369,7 @@ export class CursorSessionBindings {
       cloudRepos: this.settings.cloudRepos,
       cloudAutoCreatePR: this.settings.cloudAutoCreatePR,
       ...this.settings.mcpServers === undefined ? {} : { mcpServers: this.settings.mcpServers },
+      ...this.settings.mcpImageCompression === undefined ? {} : { mcpImageCompression: this.settings.mcpImageCompression },
     })
     const now = Date.now()
     await this.store.put({
@@ -395,6 +420,7 @@ export function bindingSettingsOf(config: ResolvedCursorConfig): BindingSettings
     cloudRepos: config.cloudRepos,
     cloudAutoCreatePR: config.cloudAutoCreatePR,
     mcpServers: config.mcpServers,
+    mcpImageCompression: config.mcpImageCompression,
     modelSwitchPolicy: config.modelSwitchPolicy,
     bootstrapHistoryMaxChars: config.bootstrapHistoryMaxChars,
   }

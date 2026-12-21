@@ -86,6 +86,16 @@ function createProductApi(): DshDesktopProductApi {
         return () => { ipcRenderer.off(DESKTOP_IPC.updatesPresentation, handle) }
       },
     },
+    notifications: {
+      show: request => ipcRenderer.invoke(DESKTOP_IPC.sessionNotificationShow, request) as Promise<void>,
+      subscribe(listener) {
+        const handle = (_event: Electron.IpcRendererEvent, sessionId: unknown): void => {
+          if (typeof sessionId === 'string') listener(sessionId)
+        }
+        ipcRenderer.on(DESKTOP_IPC.sessionNotificationClick, handle)
+        return () => { ipcRenderer.off(DESKTOP_IPC.sessionNotificationClick, handle) }
+      },
+    },
   }
 }
 

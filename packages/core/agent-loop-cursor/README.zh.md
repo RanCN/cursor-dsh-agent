@@ -57,6 +57,9 @@ kind: "package-reference"
 | `stallTimeoutMs` | 单次运行的无事件看门狗；`0` 表示禁用。 |
 | `modelSwitchPolicy` | `recreate` 在模型变化时新建 Cursor agent；`pass-through` 每次运行传入新模型。 |
 | `bootstrapHistoryMaxChars` | 重建 agent 时回放历史前缀的上限。 |
+| `mcpImageCompression` | 本地 stdio MCP 图片压缩配置（`enabled`、`maxDimension`、`targetBytes`、`maxBytes`、滑动窗口 `maxWindowBytes`/`maxWindowImages`/`windowMs`、`qualities`、`excludeServers`）。压缩后仍超预算的图片会落盘并向模型返回错误提示，而不是中断运行。 |
+| `recovery` | 轮内失败自愈配置（`maxTransientRetries`、`maxCheckpointRecoveries`、`retryBaseDelayMs`），依次使用 `resumeTurn()`、`summarize()` 并在 checkpoint 毒化时重建干净 agent。 |
+| `promptImageTarget` | 通过 `AttachmentStore.readImageRequest()` 投影用户附件图片时的尺寸与字节预算（`maxDimension`、`maxBytes`、`targetBytes`）。 |
 
 模型选择器写入 `model/selection`；下一步通过 `agent.model.current()` 读取，并记录到 `request/header`。缺失或非法的 Key 会在首次运行时以 `AUTH` 错误失败，并提示在 Models 页保存密钥、登录 Cursor，或导出 `CURSOR_API_KEY`。
 
@@ -71,16 +74,20 @@ kind: "package-reference"
 | `agent.ts` | `CursorLoopAgent`：收件箱阶段、轮次与步骤边界、取消，以及每一步一次 Cursor 运行。 |
 | `session-binding.ts` | `dshSessionId` ↔ `cursorAgentId` 绑定、按会话串行锁，以及 resume 失效自愈。 |
 | `cursor-client.ts` | 凭证解析、稳定的原始事件词汇、`CursorSdkBackend` 边界，以及官方 `@cursor/sdk` 适配器。 |
-| `event-mapper.ts` | 增量安全的文本与推理块、工具调用镜像，以及未完成工具的收敛。 |
+| `event-mapper.ts` | 增量安全的文本与推理块、二进制脱敏的工具调用镜像、结构化状态错误映射，以及未完成工具的收敛。 |
+| `mcp-image-compress.ts` | 基于 `sharp` 的纯 MCP 图片压缩、滑动窗口内联字节记账，以及超预算拒绝提示构造。 |
+| `mcp-image-proxy.ts` | stdio `McpServerConfig` 包装，以及跨源码与构建产物的 worker 入口解析。 |
+| `mcp-image-proxy-worker.ts` | 独立 stdio JSON-RPC 2.0 代理进程，在图片进入 `@cursor/sdk` 前对 MCP `tools/call` 图片进行压缩或拒绝。 |
+| `recovery.ts` | 失败分类（`transient`、`resource-exhausted`、`fatal`）、持久 `cursor-recovery` 通知，以及近期工具操作摘要。 |
 | `inbox.ts` | DSH 队列消费方共享的持久收件箱投影与命令门面。 |
 | `assistant-stream.ts` | `start`/`chunk`/`end` 帧，以及与 assistant 消息一同存储的紧凑流。 |
 | `model-catalog.ts` | 虚拟 `cursor-sdk` provider 路由、可配置的 Models 页注册，以及模型列表。 |
 | `auth.ts` | Cursor 登录 flow，以及启动、取消、报告和退出该登录的 `cursor` Remote。 |
 | `login-record.ts` | 存放在 `agent-loop-cursor/login` 的 grant 载荷；配置界面永远拿不到铸出的密钥。 |
 
-一步会领取收件箱批次、记录用户消息与请求信封、解析或创建已绑定的 Cursor agent，并流式执行一次运行。Cursor 工具调用写入 `tool/call`，结果写入 `tool/result`；从不调用 DSH `ctx.tools`。计划模式会把自定义 `exit_plan_mode` 与 Cursor 内置 `createPlan` 都镜像为 `exit_plan_mode`；`createPlan` 要等 Markdown 计划完整后才写入 `tool/call`。取消时调用 `Run.cancel()`，把已可见前缀存为中断的 assistant 消息，并把未完成工具收敛为错误，避免卡片一直转圈。
+一步会领取收件箱批次、记录用户消息与请求信封、解析或创建已绑定的 Cursor agent，并流式执行一次运行。Cursor 工具调用写入 `tool/call`，结果写入 `tool/result`；从不调用 DSH `ctx.tools`。计划模式会把自定义 `exit_plan_mode` 与 Cursor 内置 `createPlan` 都镜像为 `exit_plan_mode`；`createPlan` 要等 Markdown 计划完整后才写入 `tool/call`。每次重新提交都会再次评审，包括同一次运行中的修订。关闭评审会取消 Cursor 运行，从而成功结束当前轮次，计划模式保持激活；由此产生的 Cursor `CANCELLED` 状态不是运行失败。用户或父级取消时调用 `Run.cancel()`，把已可见前缀存为中断的 assistant 消息，并把未完成工具收敛为错误，避免卡片一直转圈。
 
-绑定存储优先使用已挂载的 `storageDomain`（域 `cursor_agent_sessions`），否则使用配置的 JSON 文件或内存。resume 报告 agent 不存在时会重建，并在该提示前加上带上限、带标注的历史摘要；鉴权与传输错误直接透传。
+绑定存储优先使用已挂载的 `storageDomain`（域 `cursor_agent_sessions`），否则使用配置的 JSON 文件或内存。resume 报告 agent 不存在时会重建，并在该提示前加上带上限、带标注的历史摘要。瞬时失败会在 `recovery.maxTransientRetries` 预算内通过 `resumeTurn()` 重试；`RESOURCE_EXHAUSTED` 失败先尝试 `summarize()`，若失败则重建干净 agent 并写入持久 `cursor-recovery` 通知后在当前轮内继续。鉴权与非法请求错误直接透传。
 
 -----
 
@@ -115,7 +122,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-当 Cursor agent 缺失或过期后被重建，或在 `recreate` 策略下因模型切换而重建时，下一则提示以 `<<<conversation-history` 与 `conversation-history>>>` 之间的带标注块开头。它列出先前的用户与 assistant 文本，声明仅作参考，并保留最新的 `bootstrapHistoryMaxChars` 个字符。
+当 Cursor agent 缺失或过期后被重建、在 `recreate` 策略下因模型切换而重建，或 `RESOURCE_EXHAUSTED` 自愈替换毒化 checkpoint 时，下一则提示以 `<<<conversation-history` 与 `conversation-history>>>` 之间的带标注块开头。它列出先前的用户文本、assistant 文本与近期工具调用，声明仅作参考，并保留最新的 `bootstrapHistoryMaxChars` 个字符；checkpoint 自愈还会记录并附加 `[DSH Automatic Recovery Notice]`，告知模型失败原因并禁止重复内联大截图。
 
 #### Token 影响
 

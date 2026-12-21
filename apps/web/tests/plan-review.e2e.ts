@@ -440,6 +440,7 @@ describe('web e2e: dismissed plan history', () => {
       expect(await review.count()).toBe(0)
       const card = page.locator('[data-plan-card]')
       await card.waitFor({ state: 'visible' })
+      expect(await card.getByRole('button', { name: /Execute plan:/ }).count()).toBe(1)
       await card.click()
       await page.locator('[data-plan-preview]').waitFor({ state: 'visible' })
       await page.locator('[data-sidebar-right-toggle]').click()

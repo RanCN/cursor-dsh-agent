@@ -16,7 +16,8 @@
   - code: exit_plan_mode
   - text: .
 - paragraph: DONE
-- 'button "Open plan: Add `--greeting` flag to CLI"': "Add `--greeting` flag to CLI Plan · Markdown Open"
+- 'button "Open plan: Add `--greeting` flag to CLI"': "Add `--greeting` flag to CLI Plan · Markdown"
+- button "Open"
 - button "Copy"
 - button "Good response"
 - button "Bad response"

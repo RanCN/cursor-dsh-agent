@@ -73,6 +73,12 @@ async function agentWithSession(
     inject(message: UserMessage) {
       session.append('user/message', message, { surfaceOp: 'append' })
     },
+    steer(message: UserMessage) {
+      session.append('user/message', message, { surfaceOp: 'append' })
+    },
+    followup(message: UserMessage) {
+      session.append('user/message', message, { surfaceOp: 'append' })
+    },
   } as Agent & { session: Session }
   let scoped!: Context
   await ctx.plugin(Object.assign((inner: Context) => { scoped = createScope(inner, agent).ctx }, {
@@ -632,7 +638,7 @@ describe('/plan', () => {
     const plainSteer = vi.fn()
     ;(plainAgent as unknown as { steer: typeof plainSteer }).steer = plainSteer
     expect(ctx.commands.list(plainAgent)).toEqual([
-      { definitionId: '@deepseek-ai/dsh-plan-mode', name: 'plan', description: 'Enter or leave plan mode', input: { hint: '[off|message]', attachments: true } },
+      { definitionId: '@deepseek-ai/dsh-plan-mode', name: 'plan', description: 'Enter or leave plan mode', input: { hint: '[off|approve|message]', attachments: true } },
     ])
 
     const signal = new AbortController().signal
@@ -796,6 +802,74 @@ describe('/plan', () => {
       .toEqual({ kind: 'error', text: 'Attachments cannot accompany /plan off.' })
     expect(offSteer).not.toHaveBeenCalled()
     expect(ctx.planMode.get(activeAgent)).toEqual({ active: true })
+    expect((await ctx.commands.execute(activeAgent, '/plan approve', attachments, signal))?.result)
+      .toEqual({ kind: 'error', text: 'Attachments cannot accompany /plan approve.' })
+    expect(ctx.planMode.get(activeAgent)).toEqual({ active: true })
+  })
+
+  it('approves the latest submitted plan, refuses attachments, and starts implementation when idle', async () => {
+    const ctx = await setup()
+    await ctx.plugin(CommandRuntime)
+    await new Promise(resolve => setImmediate(resolve))
+    const signal = new AbortController().signal
+    const agent = await agentWithSession(ctx, 'approve-plan-command', { active: true })
+    expect((await ctx.commands.execute(agent, '/plan approve', [], signal))?.result)
+      .toEqual({ kind: 'error', text: 'No submitted plan to approve.' })
+    agent.session.append('turn/start', { turn: 1 })
+    agent.session.append('tool/call', {
+      turn: 1, step: 1, callId: brandString<ToolCallId>('call-plan-1'),
+      name: 'exit_plan_mode', arguments: JSON.stringify({ plan: '# Ship it\n\nDo the work.' }),
+    })
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const followup = vi.spyOn(agent, 'followup')
+    expect((await ctx.commands.execute(agent, '/plan approve', [], signal))?.result)
+      .toEqual({ kind: 'success', text: 'Plan approved.' })
+    expect(foldPlanMode(agent.session.snapshotEvents())).toBe(false)
+    expect(followup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      content: [{ type: 'text', text: 'The user approved the plan and exited plan mode. Carry out the approved plan now.' }],
+    }))
+    const inactive = await agentWithSession(ctx, 'approve-inactive-plan-command')
+    expect((await ctx.commands.execute(inactive, '/plan approve', [], signal))?.result)
+      .toEqual({ kind: 'error', text: 'Plan mode is not active.' })
+  })
+
+  it('queues implementation when /plan approve lands during an open turn', async () => {
+    const ctx = await setup()
+    await ctx.plugin(CommandRuntime)
+    await new Promise(resolve => setImmediate(resolve))
+    const agent = await agentWithSession(ctx, 'approve-open-turn', { active: true })
+    openTurn(agent.session, 1)
+    agent.session.append('tool/call', {
+      turn: 1, step: 1, callId: brandString<ToolCallId>('call-plan-open'),
+      name: 'exit_plan_mode', arguments: JSON.stringify({ plan: '# Ship it\n\nDo the work.' }),
+    })
+    const steer = vi.spyOn(agent, 'steer')
+    expect((await ctx.commands.execute(agent, '/plan approve', [], new AbortController().signal))?.result)
+      .toEqual({ kind: 'success', text: 'Plan approved (implementation starts from the next step).' })
+    expect(foldPlanMode(agent.session.snapshotEvents())).toBe(true)
+    expect(ctx.planMode.get(agent)).toEqual({ active: true, pending: false })
+    expect(steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      content: [{ type: 'text', text: 'The user approved the plan and exited plan mode. Carry out the approved plan now.' }],
+    }))
+  })
+
+  it('starts implementation when /plan approve finds a submitted plan before logged entry', async () => {
+    const ctx = await setup()
+    await ctx.plugin(CommandRuntime)
+    await new Promise(resolve => setImmediate(resolve))
+    const agent = await agentWithSession(ctx, 'approve-pending-entry')
+    agent.session.append('tool/call', {
+      turn: 1, step: 1, callId: brandString<ToolCallId>('call-plan-pending-entry'),
+      name: 'exit_plan_mode', arguments: JSON.stringify({ plan: '# Ship it\n\nDo the work.' }),
+    })
+    openTurn(agent.session, 1)
+    expect(ctx.planMode.set(agent, true)).toBe('queued')
+    closeTurn(agent.session, 1)
+    const followup = vi.spyOn(agent, 'followup')
+    expect((await ctx.commands.execute(agent, '/plan approve', [], new AbortController().signal))?.result)
+      .toEqual({ kind: 'success', text: 'Plan approved.' })
+    expect(foldPlanMode(agent.session.snapshotEvents())).toBe(false)
+    expect(followup).toHaveBeenCalledOnce()
   })
 
   it('removes the contributed command when the plan-mode plugin is disposed', async () => {
@@ -1238,7 +1312,31 @@ describe('exit_plan_mode', () => {
       signal: controller.signal,
     })
     expect(result.isError).toBe(false)
-    expect(asked[0]?.signal).toBe(controller.signal)
+    expect(asked[0]?.signal?.aborted).toBe(false)
+    controller.abort()
+    expect(asked[0]?.signal?.aborted).toBe(true)
+  })
+
+  it('lets /plan approve settle a waiting review as approval', async () => {
+    const ctx = await setup()
+    await ctx.plugin(CommandRuntime)
+    await ctx.plugin(UserQuestionService)
+    await new Promise(resolve => setImmediate(resolve))
+    registerQuestionAnswerer(ctx, {
+      ask: request => new Promise((_resolve, reject) => {
+        request.signal?.addEventListener('abort', () => {
+          reject(new UserQuestionError('ask_user_question was aborted before the user answered', 'ASK_ABORTED'))
+        }, { once: true })
+      }),
+    })
+    const agent = await agentWithSession(ctx, 'agent-approve-pending', { active: true })
+    const pending = callExit(ctx, agent)
+    await new Promise(resolve => setImmediate(resolve))
+    expect((await ctx.commands.execute(agent, '/plan approve', [], new AbortController().signal))?.result)
+      .toEqual({ kind: 'success', text: 'Plan approved.' })
+    const result = await pending
+    expect(result.isError).toBe(false)
+    expect(result.content).toEqual([{ type: 'text', text: 'Plan approved — plan mode exited; carry out the plan starting with your next step.' }])
   })
 
   it('fails the call when the plugin is disposed while the review awaits (no phantom exit)', async () => {

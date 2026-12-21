@@ -62,9 +62,16 @@ class PlanScriptedBackend implements CursorSdkBackend {
         const script = this.scripts.shift() ?? {
           run: async function* () { yield { type: 'text', text: 'ok' } },
         }
+        let runCancelled = false
         return {
-          stream: () => script.run(options),
-          cancel: async () => { this.cancelled += 1 },
+          stream: async function* () {
+            yield* script.run(options)
+            if (runCancelled) yield { type: 'status', status: 'CANCELLED' }
+          },
+          cancel: async () => {
+            this.cancelled += 1
+            runCancelled = true
+          },
         } satisfies CursorRunHandle
       },
       close: async () => undefined,
@@ -379,9 +386,12 @@ describe('cursor agent loop plan mode', () => {
     expect(revisionResult).toMatchObject({ isError: true })
     expect(JSON.stringify(revisionResult)).toContain('Add rollback steps')
     expect(backend.sendOptions).toHaveLength(1)
+    expect(backend.cancelled).toBeGreaterThan(0)
 
     const events = await assertValidV4Log(agent.session)
     expect(eventOf(events, 'plan/mode').map(event => event.data.active)).toEqual([true])
+    expect(eventOf(events, 'turn/end').at(-1)?.data.reason).toEqual({ kind: 'completed' })
+    expect(JSON.stringify(events)).not.toContain('Cursor run was cancelled')
     await ctx.fiber.dispose()
   })
 
@@ -581,6 +591,89 @@ describe('cursor agent loop plan mode', () => {
     await ctx.fiber.dispose()
   })
 
+  it('keeps plan mode active when fallback createPlan review is dismissed', async () => {
+    const backend = new PlanScriptedBackend()
+    backend.scripts.push({
+      run: async function* () {
+        yield {
+          type: 'tool-start',
+          callId: 'call-cp-dismiss',
+          name: EXIT_PLAN_MODE_TOOL,
+          args: { plan: '# Builtin Plan\n\n1. Step A' },
+          source: 'cursor-create-plan',
+        }
+        yield {
+          type: 'tool-end',
+          callId: 'call-cp-dismiss',
+          name: EXIT_PLAN_MODE_TOOL,
+          result: {},
+          isError: false,
+          source: 'cursor-create-plan',
+        }
+      },
+    })
+
+    const ctx = await harness(backend)
+    ctx.on('user-questions/request', async (): Promise<AskUserQuestionAnswer> => {
+      throw new UserQuestionError('dismissed', 'ASK_CANCELLED')
+    })
+
+    const agent = await createAgent(ctx)
+    agent.session.append('plan/mode', { active: true })
+    const idle = waitForIdle(ctx, agent)
+    sendPrompt(agent, 'plan via builtin createPlan')
+    await idle
+
+    expect(backend.sendOptions).toHaveLength(1)
+    const events = await assertValidV4Log(agent.session)
+    expect(eventOf(events, 'plan/mode').map(event => event.data.active)).toEqual([true])
+    await ctx.fiber.dispose()
+  })
+
+  it('queues a revision notice when fallback createPlan review keeps planning', async () => {
+    const backend = new PlanScriptedBackend()
+    backend.scripts.push({
+      run: async function* () {
+        yield {
+          type: 'tool-start',
+          callId: 'call-cp-revise',
+          name: EXIT_PLAN_MODE_TOOL,
+          args: { plan: '# Builtin Plan\n\n1. Step A' },
+          source: 'cursor-create-plan',
+        }
+        yield {
+          type: 'tool-end',
+          callId: 'call-cp-revise',
+          name: EXIT_PLAN_MODE_TOOL,
+          result: {},
+          isError: false,
+          source: 'cursor-create-plan',
+        }
+      },
+    })
+    backend.scripts.push({
+      run: async function* () {
+        yield { type: 'text', text: 'Revised after feedback.' }
+      },
+    })
+
+    const ctx = await harness(backend)
+    ctx.on('user-questions/request', async (): Promise<AskUserQuestionAnswer> => {
+      return { answers: [{ id: 'plan-review', selected: ['Keep planning'], custom: 'Add rollback steps' }] }
+    })
+
+    const agent = await createAgent(ctx)
+    agent.session.append('plan/mode', { active: true })
+    const idle = waitForIdle(ctx, agent)
+    sendPrompt(agent, 'plan via builtin createPlan')
+    await idle
+
+    expect(backend.sendOptions.length).toBeGreaterThan(1)
+    const events = await assertValidV4Log(agent.session)
+    expect(eventOf(events, 'plan/mode').map(event => event.data.active)).toEqual([true])
+    await ctx.fiber.dispose()
+  })
+
   it('aborts pending plan review cleanly and preserves V4 validity on agent.cancel()', async () => {
     const backend = new PlanScriptedBackend()
     const reviewStarted = Promise.withResolvers<undefined>()
@@ -617,6 +710,38 @@ describe('cursor agent loop plan mode', () => {
       kind: 'aborted',
       reason: { kind: 'user' },
     })
+    await ctx.fiber.dispose()
+  })
+
+  it('completes the turn when dismissing a review makes the Cursor stream throw', async () => {
+    const backend = new PlanScriptedBackend()
+    backend.scripts.push({
+      run: async function* (options) {
+        const tools = customToolsOf(options)
+        const plan = '# Dismiss Plan\n\nDetails'
+        yield { type: 'tool-start', callId: 'call-dismiss-throw', name: EXIT_PLAN_MODE_TOOL, args: { plan }, source: 'custom-tool' }
+        const dismissedResult = await tools[EXIT_PLAN_MODE_TOOL]!.execute({ plan }, { toolCallId: 'call-dismiss-throw' })
+        yield { type: 'tool-end', callId: 'call-dismiss-throw', name: EXIT_PLAN_MODE_TOOL, result: dismissedResult, isError: false, source: 'custom-tool' }
+        throw new Error('Cursor stream ended after cancel')
+      },
+    })
+
+    const ctx = await harness(backend)
+    ctx.on('user-questions/request', async (): Promise<AskUserQuestionAnswer> => {
+      throw new UserQuestionError('dismissed', 'ASK_CANCELLED')
+    })
+
+    const agent = await createAgent(ctx)
+    agent.session.append('plan/mode', { active: true })
+    const idle = waitForIdle(ctx, agent)
+    sendPrompt(agent, 'plan and dismiss')
+    await idle
+
+    expect(backend.cancelled).toBeGreaterThan(0)
+    const events = await assertValidV4Log(agent.session)
+    expect(eventOf(events, 'plan/mode').map(event => event.data.active)).toEqual([true])
+    expect(eventOf(events, 'turn/end').at(-1)?.data.reason).toEqual({ kind: 'completed' })
+    expect(JSON.stringify(events)).not.toContain('Cursor run was cancelled')
     await ctx.fiber.dispose()
   })
 })

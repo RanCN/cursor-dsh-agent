@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-20-session-background-notifications.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-20-session-background-notifications.md
+/agent-note-session-background-notifications-watch-status-transitions:
+  en: a14376dc84feaab5
+  zh: a21588ad6a687ca9
+/agent-note-session-background-notifications-watch-status-transitions/problem:
+  en: 34c8187a09b606da
+  zh: d2b8de47e6aec07b
+/agent-note-session-background-notifications-watch-status-transitions/decision:
+  en: 696449d00611a039
+  zh: ea320dc44f771483
+/agent-note-session-background-notifications-watch-status-transitions/alternatives-considered:
+  en: 49af8c8487c0d21a
+  zh: 9ec229d45f521021
+/agent-note-session-background-notifications-watch-status-transitions/consequences:
+  en: 174e0eca938ca8c9
+  zh: 93485396db798e14

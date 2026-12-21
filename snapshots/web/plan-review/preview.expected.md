@@ -1,4 +1,5 @@
 - 'region "Add `--greeting` flag to CLI"':
+  - 'button "Execute plan: Add `--greeting` flag to CLI"': Execute
   - heading "Add --greeting flag to CLI" [level=1]:
     - text: Add
     - code: "--greeting"

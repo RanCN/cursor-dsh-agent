@@ -15,12 +15,14 @@ import type { CommandId } from '@deepseek-ai/dsh-commands/types'
  * (the last `plan/mode`, inactive before the first); `pending` is true while
  * a logged `/plan` selection targets a state other than `active`, has not
  * failed through its paired `command/done`, and no later `plan/mode` event has
- * recorded that state. Capability absence (plan-mode not composed) is the
- * key's absence, never a value.
+ * recorded that state. `latestCallId` is the most recent complete
+ * `exit_plan_mode` invocation, or null before the first. Capability absence
+ * (plan-mode not composed) is the key's absence, never a value.
  */
 export interface PlanProjection {
   active: boolean
   pending: boolean
+  latestCallId: string | null
 }
 
 /** Host state used to derive {@link PlanProjection}. */
@@ -33,6 +35,8 @@ export interface PlanUnitState {
   running: { commandId: CommandId; wanted: boolean } | null
   /** Whether a logged `plan/mode` has ever activated plan mode in this Session. */
   entered: boolean
+  /** The most recent complete submitted plan invocation, or null before the first. */
+  latestCallId: string | null
 }
 
 declare module '@deepseek-ai/dsh-session-projection/types' {

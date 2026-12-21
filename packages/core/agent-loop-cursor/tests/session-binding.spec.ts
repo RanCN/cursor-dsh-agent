@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { LlmError, createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { LlmError, createAssistantMessage, createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import {
   CursorAgentMissingError,
@@ -236,5 +236,28 @@ describe('bootstrap prefix', () => {
     expect(bound.bootstrapPrefix).toContain('User: inherited prompt')
     expect(bound.bootstrapPrefix).toContain('Assistant: inherited answer')
     expect(bound.bootstrapPrefix).not.toContain('new fork question')
+  })
+
+  it('recreateAgent replaces a poisoned binding and replays recent tool actions', async () => {
+    process.env.TEST_CURSOR_API_KEY = 'key-123'
+    const history = () => [
+      createUserMessage({ content: [{ type: 'text', text: 'fix layout' }], source: { kind: 'user' } }),
+      createAssistantMessage({
+        content: [
+          { type: 'tool-call', id: brandString<ToolCallId>('tc-1'), name: 'edit', arguments: '{"path":"src/app.tsx"}' },
+        ],
+        source: { provider: 'cursor-sdk', model: 'composer-2.5' },
+      }),
+    ]
+    const store = new FileBindingStore(undefined)
+    const backend = new FakeBackend()
+    const bindings = makeBindings(backend, {}, store)
+    const first = await bindings.getOrCreateAgent({ session: sessionStub(history), modelId: 'composer-2.5', cwd: '/repo' })
+    expect(first.handle.agentId).toBe('cursor-1')
+
+    const recreated = await bindings.recreateAgent({ session: sessionStub(history), modelId: 'composer-2.5', cwd: '/repo' })
+    expect(recreated.handle.agentId).toBe('cursor-2')
+    expect(recreated.bootstrapPrefix).toContain('edit(src/app.tsx)')
+    await expect(store.get(SESSION_ID)).resolves.toMatchObject({ cursorAgentId: 'cursor-2' })
   })
 })

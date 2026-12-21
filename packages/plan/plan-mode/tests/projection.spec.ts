@@ -14,6 +14,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import PlanModeController from '@deepseek-ai/dsh-plan-mode'
 import { checkpointRowsOf, createLiveSession, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 
@@ -70,26 +71,78 @@ function commitPlanMode(session: Session, active: boolean, turn: number): void {
 describe('plan projection unit', () => {
   it('serves inactive/not-pending for the empty log', async () => {
     const bench = await harness(true)
-    expect(bench.values().plan).toEqual({ active: false, pending: false })
+    expect(bench.values().plan).toEqual({ active: false, pending: false, latestCallId: null })
+  })
+
+  it('records the latest complete exit_plan_mode invocation', async () => {
+    const bench = await harness(true)
+    bench.session.append('turn/start', { turn: 1 })
+    bench.session.append('tool/call', {
+      turn: 1, step: 1, callId: brandString<ToolCallId>('call-plan-1'),
+      name: 'exit_plan_mode', arguments: JSON.stringify({ plan: '# First\n\nOne' }),
+    })
+    expect(bench.values().plan).toEqual({ active: false, pending: false, latestCallId: 'call-plan-1' })
+    bench.session.append('tool/call', {
+      turn: 1, step: 1, callId: brandString<ToolCallId>('call-plan-2'),
+      name: 'exit_plan_mode', arguments: JSON.stringify({ plan: '# Second\n\nTwo' }),
+    })
+    expect(bench.values().plan).toEqual({ active: false, pending: false, latestCallId: 'call-plan-2' })
+    bench.session.append('tool/call', {
+      turn: 1, step: 1, callId: brandString<ToolCallId>('call-plan-incomplete'),
+      name: 'exit_plan_mode', arguments: JSON.stringify({ plan: 'no heading' }),
+    })
+    expect(bench.values().plan).toEqual({ active: false, pending: false, latestCallId: 'call-plan-2' })
+    bench.session.append('tool/ptc-dispatch-start', {
+      rootCallId: brandString<ToolCallId>('root'), parentCallId: brandString<ToolCallId>('root'),
+      subCallId: brandString<ToolCallId>('call-plan-ptc'), name: 'exit_plan_mode',
+      arguments: { plan: '# PTC\n\nThree' },
+    })
+    expect(bench.values().plan).toEqual({ active: false, pending: false, latestCallId: 'call-plan-ptc' })
+    bench.session.append('tool/call', {
+      turn: 1, step: 1, callId: brandString<ToolCallId>('call-plan-bad-json'),
+      name: 'exit_plan_mode', arguments: '{',
+    })
+    bench.session.append('tool/call', {
+      turn: 1, step: 1, callId: brandString<ToolCallId>(''),
+      name: 'exit_plan_mode', arguments: JSON.stringify({ plan: '# Empty id\n\nNo' }),
+    })
+    bench.session.append('tool/call', {
+      turn: 1, step: 1, callId: brandString<ToolCallId>('call-plan-object-args'),
+      name: 'exit_plan_mode', arguments: { plan: '# Object args\n\nNo' },
+    } as never)
+    bench.session.append('tool/ptc-dispatch', {
+      rootCallId: brandString<ToolCallId>('root'), parentCallId: brandString<ToolCallId>('root'),
+      subCallId: brandString<ToolCallId>('call-plan-ptc-bad'), name: 'exit_plan_mode',
+      arguments: 'nope', isError: false, content: [],
+    })
+    bench.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    expect(bench.values().plan).toEqual({ active: false, pending: false, latestCallId: 'call-plan-ptc' })
+  })
+
+  it('treats /plan approve as an inactive selection', async () => {
+    const bench = await harness(true)
+    commitPlanMode(bench.session, true, 0)
+    runPlanCommand(bench.session, 'approve', 0)
+    expect(bench.values().plan).toEqual({ active: true, pending: true, latestCallId: null })
   })
 
   it('a logged /plan selection reads pending until plan/mode records it', async () => {
     const bench = await harness(true)
     const commandId = runPlanCommand(bench.session, '', 0)
-    expect(bench.values().plan).toEqual({ active: false, pending: true })
+    expect(bench.values().plan).toEqual({ active: false, pending: true, latestCallId: null })
     settlePlanCommand(bench.session, commandId, 'success')
-    expect(bench.values().plan).toEqual({ active: false, pending: true })
+    expect(bench.values().plan).toEqual({ active: false, pending: true, latestCallId: null })
     commitPlanMode(bench.session, true, 0)
-    expect(bench.values().plan).toEqual({ active: true, pending: false })
+    expect(bench.values().plan).toEqual({ active: true, pending: false, latestCallId: null })
   })
 
   it('drops a plan selection when its command settles with an error', async () => {
     const bench = await harness(true)
     commitPlanMode(bench.session, true, 0)
     const commandId = runPlanCommand(bench.session, 'off', 0)
-    expect(bench.values().plan).toEqual({ active: true, pending: true })
+    expect(bench.values().plan).toEqual({ active: true, pending: true, latestCallId: null })
     settlePlanCommand(bench.session, commandId, 'error')
-    expect(bench.values().plan).toEqual({ active: true, pending: false })
+    expect(bench.values().plan).toEqual({ active: true, pending: false, latestCallId: null })
   })
 
   it('folds `off` args and non-plan commands correctly, and a matching selection is not pending', async () => {
@@ -99,25 +152,25 @@ describe('plan projection unit', () => {
     bench.session.append('command/run', {
       commandId: brandString<CommandId>('other-1'), name: 'compact', args: '', source: { kind: 'user' },
     })
-    expect(bench.values().plan).toEqual({ active: true, pending: false })
+    expect(bench.values().plan).toEqual({ active: true, pending: false, latestCallId: null })
     // A command lifecycle with omitted input carries no plan selection.
     bench.session.append('command/run', {
       commandId: brandString<CommandId>('plan-no-input'), name: 'plan', source: { kind: 'user' },
     })
-    expect(bench.values().plan).toEqual({ active: true, pending: false })
+    expect(bench.values().plan).toEqual({ active: true, pending: false, latestCallId: null })
     runPlanCommand(bench.session, ' off', 1)
-    expect(bench.values().plan).toEqual({ active: true, pending: true })
+    expect(bench.values().plan).toEqual({ active: true, pending: true, latestCallId: null })
     commitPlanMode(bench.session, false, 1)
-    expect(bench.values().plan).toEqual({ active: false, pending: false })
+    expect(bench.values().plan).toEqual({ active: false, pending: false, latestCallId: null })
     // Selecting the already-committed state folds to not-pending (net zero).
     runPlanCommand(bench.session, 'off', 2)
-    expect(bench.values().plan).toEqual({ active: false, pending: false })
+    expect(bench.values().plan).toEqual({ active: false, pending: false, latestCallId: null })
   })
 
   it('a /plan message-argument selection targets plan mode', async () => {
     const bench = await harness(true)
     runPlanCommand(bench.session, ' sketch the refactor first', 0)
-    expect(bench.values().plan).toEqual({ active: false, pending: true })
+    expect(bench.values().plan).toEqual({ active: false, pending: true, latestCallId: null })
   })
 
   it('records that plan mode was entered and keeps the record after leaving', async () => {
@@ -139,7 +192,7 @@ describe('plan projection unit', () => {
   it('drops the key when the plan-mode fiber unloads (HMR safety)', async () => {
     const bench = await harness(false)
     const fiber = await bench.ctx.plugin(PlanModeController, { section: 'plan policy' })
-    expect(bench.values().plan).toEqual({ active: false, pending: false })
+    expect(bench.values().plan).toEqual({ active: false, pending: false, latestCallId: null })
     await fiber.dispose()
     expect('plan' in bench.values()).toBe(false)
   })
@@ -155,6 +208,6 @@ describe('plan projection unit', () => {
         cold.session.append(event.type, event.data)
       }
     }
-    expect(cold.values().plan).toEqual({ active: false, pending: true })
+    expect(cold.values().plan).toEqual({ active: false, pending: true, latestCallId: null })
   })
 })

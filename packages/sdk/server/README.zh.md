@@ -41,7 +41,7 @@ kind: "package-reference"
 
 下列支持范围是桌面已有、无需图形界面即可执行的原生命令。`/permission <preset>` 使用这条原生调用路径；Desktop 的 `/model` 选择器使用独立的模型选择 API。
 
-`session/query` 是高层 SDK `run()` 发送字符串和内容块数组时使用的协议入口。普通输入保留内容块，使用既有的提示词队列。完整 SDK 识别裸 `/compact`、带非空 preset 的 `/permission <preset>`、`/plan [off|message]` 和 `/goal [objective|clear|edit objective|pause|resume]`，这些命令按官方定义 ID 识别。裸 `/permission` 或 `/权限`、`/compact extra` 以及 `/model` 等其余输入仍是普通提示词。命令缺失时也保留提示词路径；选中的 handler 失败后绝不回退。未知 preset 是原生命令错误。随已识别命令提交的编码图片块经过原生附件接纳。`session/prompt` 保留为低层排队输入入口，不经过原生 slash command 路由。
+`session/query` 是高层 SDK `run()` 发送字符串和内容块数组时使用的协议入口。普通输入保留内容块，使用既有的提示词队列。完整 SDK 识别裸 `/compact`、带非空 preset 的 `/permission <preset>`、`/plan [off|approve|message]` 和 `/goal [objective|clear|edit objective|pause|resume]`，这些命令按官方定义 ID 识别。裸 `/permission` 或 `/权限`、`/compact extra` 以及 `/model` 等其余输入仍是普通提示词。命令缺失时也保留提示词路径；选中的 handler 失败后绝不回退。未知 preset 是原生命令错误。随已识别命令提交的编码图片块经过原生附件接纳。`session/prompt` 保留为低层排队输入入口，不经过原生 slash command 路由。
 
 每条普通 prompt 在其消息来源 `{ kind: 'user', clientTimeZone }` 上记录用户时区。显式 `timeZone` 必须通过与 Web Host 相同的规范化检查；否则请求在创建 Session 或路由输入之前以 `TypeError` 失败，传输层将其应答为 JSON-RPC `-32603`。省略 `timeZone` 时，在接受这条 prompt 时采样 `Intl.DateTimeFormat().resolvedOptions().timeZone`，而不是每个进程只采样一次。采样值无法规范化时（例如 `TZ=GMT` 下的 `+00:00` 或 `Etc/Unknown`），不记录时区，也不让 prompt 失败。该来源不带 `rpcId`，因为 SDK 没有 Web 提交标识。原生命令与 Web 命令执行一样不记录时区。
 
@@ -53,7 +53,7 @@ Host 与桌面适配器共用 `dsh-commands/builtin` 的定义身份及中英文
 
 权限命令只修改接收命令的 Session。后续输入和恢复的 Session 保留其持久化权限事实；其他 Session 保留各自状态，新 Session 使用配置的默认值。调用方的启动配置和已保存的用户默认值均不会被重写。模型选择不是 SDK slash 命令；恢复时的模型覆盖仍按上文描述的独立行为执行。
 
-不带附件时，`/plan` 和 `/plan off` 只改变原生计划状态。带图片或正文的 `/plan` 通过原生 steer 提交，图片位于去除首尾空白的正文前；`/plan off` 带图片时返回错误且不改变状态。高层 `run()` 等待提交的模型活动、审阅及获批后的后续执行，也包括等待先前取消收尾后才开始执行的输入。原生命令响应确认 handler 完成；对应的 `session.query.completed` 通知确认高层活动结束。问答响应保留批准和反馈语义；`{ cancelled: true }` 转为原生 `ASK_CANCELLED`，使关闭审阅结束 turn 而不退出计划模式。
+不带附件时，`/plan` 和 `/plan off` 只改变原生计划状态。`/plan approve` 批准最新一份已提交计划：若仍有等待中的评审，按 Approve 结算；否则结束计划模式并开始实施。带图片或正文的 `/plan` 通过原生 steer 提交，图片位于去除首尾空白的正文前；`/plan off` 或 `/plan approve` 带图片时返回错误且不改变状态。高层 `run()` 等待提交的模型活动、审阅及获批后的后续执行，也包括等待先前取消收尾后才开始执行的输入。原生命令响应确认 handler 完成；对应的 `session.query.completed` 通知确认高层活动结束。问答响应保留批准和反馈语义；`{ cancelled: true }` 转为原生 `ASK_CANCELLED`，使关闭审阅结束 turn 而不退出计划模式。
 
 `/goal` 将语法委托给[原生目标命令](../../goal/command-goal/README.zh.md)。高层 `run()` 创建或恢复目标时跨越自动轮次等待，直到目标终止及收尾活动结束，也包括压缩期间排队的参考输入。完成返回 `completed`，暂停或清除返回 `aborted`，阻塞或非终态失去激活状态报告失败。等待收尾活动结束时保留首次持久化的目标终止状态，后续 clear 或 resume 操作不会替换它。完成通知携带最终助手文本，未输出助手文本时为空字符串；目标状态由结束原因和事件表达。仅改变状态的控制命令返回原生 handler 文本，不等待无关活动。底层 `session/wait` 仍可在轮次之间返回。恢复会话保留目标状态，直到 `/goal resume` 才重新激活。目标命令不改变权限或 SDK 启动设置。
 

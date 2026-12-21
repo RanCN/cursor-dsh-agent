@@ -127,3 +127,24 @@
         stallTimeoutMs: 600000
         modelSwitchPolicy: pass-through
         bootstrapHistoryMaxChars: 8000
+        mcpImageCompression:
+          enabled: true
+          maxDimension: 1024
+          targetBytes: 100000
+          maxBytes: 150000
+          maxWindowBytes: 400000
+          maxWindowImages: 6
+          windowMs: 600000
+          qualities:
+            - 80
+            - 65
+            - 50
+          excludeServers: []
+        recovery:
+          maxTransientRetries: 1
+          maxCheckpointRecoveries: 1
+          retryBaseDelayMs: 1500
+        promptImageTarget:
+          maxDimension: 1024
+          maxBytes: 256000
+          targetBytes: 150000

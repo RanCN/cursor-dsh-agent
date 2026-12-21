@@ -194,6 +194,7 @@
     { "path": "./packages/client/ui-renderer" },
     { "path": "./packages/client/ui-session" },
     { "path": "./packages/client/ui-session-status/tsconfig.client.json" },
+    { "path": "./packages/client/ui-session-notifications/tsconfig.client.json" },
     { "path": "./packages/client/resources" },
     { "path": "./packages/api/workspace-files/tsconfig.client.json" },
     { "path": "./packages/client/web" },

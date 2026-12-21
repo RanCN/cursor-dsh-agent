@@ -8,7 +8,8 @@
 
 import { Buffer } from 'node:buffer'
 import type { Context } from '@deepseek-ai/cordis'
-import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import type { AttachmentStore, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
+import { isAttachmentError } from '@deepseek-ai/dsh-attachment'
 import type {
   Agent,
   AgentCancelCause,
@@ -36,6 +37,14 @@ import { createScope } from '@deepseek-ai/dsh-scope'
 import type { RequestContext, Session, SessionId, TurnEndReason } from '@deepseek-ai/dsh-session'
 import { canonicalHeader, headerEquals } from '@deepseek-ai/dsh-session-store'
 import { CursorEventMapper } from './event-mapper.ts'
+import type { CursorPromptImageTargetConfig, CursorRecoveryConfig } from './config.ts'
+import {
+  classifyCursorFailure,
+  createRecoveryNotice,
+  describeToolCall,
+  sleepAbortable,
+  type CursorLastToolSnapshot,
+} from './recovery.ts'
 import {
   CURSOR_MODEL_PARAM_RESOLVER_KEY,
   type CursorAgentHandle,
@@ -93,6 +102,10 @@ export interface CursorLoopAgentServices {
   readonly defaultCwd: string | undefined
   /** How a model switch reaches an already bound Cursor agent. */
   readonly modelSwitchPolicy: 'recreate' | 'pass-through'
+  /** In-turn transient retry and poisoned-checkpoint recovery policy. */
+  readonly recovery: CursorRecoveryConfig
+  /** Compression budget when projecting user-attached images into Cursor prompts. */
+  readonly promptImageTarget: CursorPromptImageTargetConfig
 }
 
 /* jscpd:ignore-start -- shared driver phase and prepared-step vocabulary. */
@@ -143,10 +156,43 @@ function failureOf(error: unknown): LlmFailure {
     : { message: errorChain(error), code: 'UNKNOWN' }
 }
 
+/** Read one user-attached image using the request projection when supported, otherwise raw stored bytes. */
+async function readPromptImage(
+  attachments: AttachmentStore,
+  ref: Parameters<AttachmentStore['readImage']>[0],
+  target: CursorPromptImageTargetConfig,
+  signal: AbortSignal,
+): Promise<CursorPromptImage> {
+  if (typeof attachments.readImageRequest === 'function') {
+    const requestTarget: ImageRequestTarget = {
+      width: target.maxDimension,
+      height: target.maxDimension,
+      maxImageBytes: target.maxBytes,
+      imageTargetBytes: target.targetBytes,
+    }
+    try {
+      const projected = await attachments.readImageRequest(ref, requestTarget, signal)
+      return {
+        data: Buffer.from(projected.data).toString('base64'),
+        mimeType: projected.mediaType,
+      }
+    } catch (error: unknown) {
+      if (signal.aborted) throw error
+      if (!isAttachmentError(error) || error.code !== 'ATTACHMENT_PROJECTION_UNSUPPORTED') throw error
+    }
+  }
+  const stored = await attachments.readImage(ref, signal)
+  return {
+    data: Buffer.from(stored.data).toString('base64'),
+    mimeType: stored.ref.mediaType,
+  }
+}
+
 /** Build prompt text and optional inline images for Cursor from admitted user messages. */
 async function buildPromptPayload(
   messages: readonly UserMessage[],
   attachments: AttachmentStore | undefined,
+  promptImageTarget: CursorPromptImageTargetConfig,
   signal: AbortSignal,
   warn: (message: string) => void,
 ): Promise<{ readonly text: string; readonly images: readonly CursorPromptImage[] }> {
@@ -167,11 +213,7 @@ async function buildPromptPayload(
         case 'image': {
           if (attachments !== undefined && block.offloaded !== true) {
             try {
-              const stored = await attachments.readImage(block.attachment, signal)
-              images.push({
-                data: Buffer.from(stored.data).toString('base64'),
-                mimeType: stored.ref.mediaType,
-              })
+              images.push(await readPromptImage(attachments, block.attachment, promptImageTarget, signal))
               break
             } catch (error: unknown) {
               if (signal.aborted) throw error
@@ -584,6 +626,82 @@ export class CursorLoopAgent implements Agent {
     return { ...bound, hadCustomParams: false }
   }
 
+  /** Discard a poisoned live handle and replace the Session binding with a clean Cursor agent. */
+  private async recreateHandle(
+    modelSpec: CursorModelSelectionSpec,
+    cwd: string | undefined,
+  ): Promise<{
+    readonly handle: CursorAgentHandle
+    readonly bootstrapPrefix: string | undefined
+    readonly hadCustomParams: boolean
+  }> {
+    const modelId = modelSpec.id
+    const hasCustomParams = modelSpec.params !== undefined || modelSpec.maxMode !== undefined
+    const bound = await this.services.bindings.recreateAgent({
+      session: this.session,
+      modelId,
+      ...modelSpec.params === undefined ? {} : { modelParams: modelSpec.params },
+      ...modelSpec.maxMode === undefined ? {} : { maxMode: modelSpec.maxMode },
+      cwd,
+    })
+    const previous = this.activeBinding
+    this.activeBinding = {
+      handle: bound.handle,
+      runtime: this.services.runtime,
+      modelId,
+      hasCustomParams,
+      cwd,
+    }
+    if (previous !== undefined && previous.handle !== bound.handle) {
+      try {
+        await previous.handle.close()
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`cursor agent loop: closing poisoned handle failed: ${errorChain(error)}`)
+      }
+    }
+    return { ...bound, hadCustomParams: false }
+  }
+
+  /** Try compacting the live Cursor agent in place via `@cursor/sdk`'s native `summarize()`. */
+  private async trySummarizeHandle(handle: CursorAgentHandle, signal: AbortSignal): Promise<boolean> {
+    if (handle.summarize === undefined) return false
+    let sumRun: CursorRunHandle | undefined
+    let cancelSent = false
+    const onAbort = (): void => {
+      if (sumRun === undefined || cancelSent) return
+      cancelSent = true
+      void sumRun.cancel().catch((error: unknown) => {
+        this.ctx.logger.warn(`cursor agent loop: cancelling summarize run failed: ${errorChain(error)}`)
+      })
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    const isAborted = (): boolean => signal.aborted
+    try {
+      sumRun = await handle.summarize()
+      if (isAborted()) {
+        onAbort()
+        throw signal.reason
+      }
+      let sawError = false
+      for await (const event of sumRun.stream()) {
+        if (isAborted()) {
+          onAbort()
+          throw signal.reason
+        }
+        if (event.type === 'status' && (event.status === 'ERROR' || event.status === 'EXPIRED' || event.status === 'CANCELLED')) {
+          sawError = true
+        }
+      }
+      return !sawError
+    } catch (error: unknown) {
+      if (signal.aborted) throw error
+      this.ctx.logger.warn(`cursor agent loop: summarize recovery failed: ${errorChain(error)}`)
+      return false
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
+
   /** Execute one step as one Cursor run, mirroring its tools into the Session log. */
   private async step(decision: Extract<PreparedStep, { kind: 'enter' }>): Promise<StepEndReason> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
@@ -602,6 +720,7 @@ export class CursorLoopAgent implements Agent {
     const payload = await buildPromptPayload(
       decision.messages,
       attachments,
+      this.services.promptImageTarget,
       signal,
       (message) => { this.ctx.logger.warn(message) },
     )
@@ -625,19 +744,25 @@ export class CursorLoopAgent implements Agent {
     const modelSpec = resolver !== undefined
       ? resolver.resolveModelSelection(decision.selection.model, decision.selection.reasoningEffort, { fastMode })
       : defaultModelSpec(decision.selection.model, decision.selection.reasoningEffort)
-    const bound = await this.acquireHandle(modelSpec, cwd, currentMessageIds)
+    let currentBound = await this.acquireHandle(modelSpec, cwd, currentMessageIds)
     signal.throwIfAborted()
     const planActive = this.projections.planState().active
     const mode: CursorAgentMode = planActive ? 'plan' : 'agent'
-    const baseText = bound.bootstrapPrefix === undefined
-      ? payload.text
-      : `${bound.bootstrapPrefix}\n\n${payload.text}`
-    const requestText = planActive && this.services.runtime === 'local'
-      ? `${PLAN_MODE_PROMPT_HINT}\n\n${baseText}`
-      : baseText
-    const sendInput: CursorPromptInput = payload.images.length > 0
-      ? { text: requestText, images: payload.images }
-      : requestText
+    const formatRequestText = (bootstrapPrefix: string | undefined, text: string): string => {
+      const baseText = bootstrapPrefix === undefined ? text : `${bootstrapPrefix}\n\n${text}`
+      return planActive && this.services.runtime === 'local'
+        ? `${PLAN_MODE_PROMPT_HINT}\n\n${baseText}`
+        : baseText
+    }
+    const initialRequestText = formatRequestText(currentBound.bootstrapPrefix, payload.text)
+    let nextInvocation:
+      | { readonly kind: 'send'; readonly input: CursorPromptInput }
+      | { readonly kind: 'resume-turn' } = {
+        kind: 'send',
+        input: payload.images.length > 0
+          ? { text: initialRequestText, images: payload.images }
+          : initialRequestText,
+      }
 
     let interactiveWaitCount = 0
     const planReviewState = {
@@ -645,15 +770,10 @@ export class CursorLoopAgent implements Agent {
       approved: false,
       dismissed: false,
     }
+    const reviewedPlanCallIds = new Set<string>()
     let fallbackCreatePlan: { readonly callId: ToolCallId; readonly plan: string } | undefined
+    let cancelDismissedRun: (() => void) | undefined
     const loggedExitPlanCallIds = new Set<string>()
-    const heldCreatePlans = new Map<string, {
-      readonly callId: string
-      name: string
-      args: unknown
-      source?: CursorToolSource
-    }>()
-    const mirroredCreatePlanCallIds = new Set<string>()
     const customTools: CursorCustomTools | undefined = planActive && this.services.runtime === 'local'
       ? buildPlanModeCustomTools({
         ctx: this.loopCtx,
@@ -663,23 +783,25 @@ export class CursorLoopAgent implements Agent {
           rawCallId !== undefined && loggedExitPlanCallIds.has(rawCallId) ? asToolCallId(rawCallId) : undefined,
         onInteractiveWaitStart: () => { interactiveWaitCount += 1 },
         onInteractiveWaitEnd: () => { interactiveWaitCount = Math.max(0, interactiveWaitCount - 1) },
-        onApproved: () => {
+        onApproved: (_plan, callId) => {
           planReviewState.handledInteractively = true
           planReviewState.approved = true
+          if (callId !== undefined) reviewedPlanCallIds.add(callId)
           this.session.append('plan/mode', { active: false })
         },
-        onDismissed: () => {
+        onDismissed: (callId) => {
           planReviewState.handledInteractively = true
           planReviewState.dismissed = true
+          if (callId !== undefined) reviewedPlanCallIds.add(callId)
+          cancelDismissedRun?.()
         },
-        onRevise: () => {
+        onRevise: (_feedback, callId) => {
           planReviewState.handledInteractively = true
+          if (callId !== undefined) reviewedPlanCallIds.add(callId)
         },
       })
       : undefined
 
-    let live: AssistantStreamAttempt | undefined
-    let committedSegments = 0
     let stepNeedsAdvance = false
     const advanceStepIfNeeded = (): void => {
       if (!stepNeedsAdvance) return
@@ -688,21 +810,6 @@ export class CursorLoopAgent implements Agent {
       phase.step = currentStep
       this.session.append('step/start', { turn, step: currentStep })
       stepNeedsAdvance = false
-    }
-    const ensureLive = (): AssistantStreamAttempt => {
-      if (live === undefined) {
-        advanceStepIfNeeded()
-        live = new AssistantStreamAttempt(
-          this.session.id,
-          ++this.assistantAttemptCounter,
-          () => ++this.assistantStreamRevision,
-          turn,
-          currentStep,
-          (frame) => { this.dispatch.emit('agent/assistant-stream', { frame }) },
-        )
-        live.start()
-      }
-      return live
     }
     const commitSegment = (attempt: AssistantStreamAttempt, interrupted?: true): void => {
       const content = interrupted === true ? attempt.interruptedBlocks() : attempt.blocks()
@@ -722,203 +829,6 @@ export class CursorLoopAgent implements Agent {
         ...attempt.usage === undefined ? {} : { usage: attempt.usage },
         stream: attempt.stream,
       }, { surfaceOp: 'append' }).seq)
-      committedSegments += 1
-    }
-
-    const mapper = new CursorEventMapper({
-      chunk: (chunk) => {
-        if (live === undefined && chunk.type === 'finish') {
-          if (chunk.reason.kind === 'stop' && committedSegments > 0) return
-          if (chunk.reason.kind === 'aborted') return
-        }
-        ensureLive().push(chunk)
-      },
-      beforeToolCall: () => {
-        if (live === undefined) return
-        if (live.blocks().length === 0) return
-        live.push({ type: 'finish', reason: { kind: 'stop' } })
-        commitSegment(live)
-        live = undefined
-      },
-      toolCall: (callId: ToolCallId, name: string, argsJson: string) => {
-        if (name === EXIT_PLAN_MODE_TOOL) loggedExitPlanCallIds.add(callId)
-        this.session.append('tool/call', { turn, step: currentStep, callId, name, arguments: argsJson })
-      },
-      toolResult: (callId: ToolCallId, output: string, isError: boolean) => {
-        const message = createToolResultMessage({
-          callId,
-          content: [{ type: 'text', text: output }],
-          isError,
-        })
-        this.session.append('tool/result', {
-          turn,
-          step: currentStep,
-          message,
-          ...isError ? { error: { name: 'CursorToolError', code: 'TOOL_ERROR', reason: output } } : {},
-        }, { surfaceOp: 'append' })
-        if (!mapper.hasPendingTools) stepNeedsAdvance = true
-      },
-      debug: (message: string) => { this.ctx.logger.debug(`cursor agent loop: ${message}`) },
-    })
-
-    const rememberCreatePlan = (callId: string, args: unknown): void => {
-      if (!planActive || planReviewState.handledInteractively) return
-      const extracted = extractPlanArg(args)
-      if (extracted === undefined) return
-      fallbackCreatePlan = { callId: asToolCallId(callId), plan: extracted }
-    }
-    const holdCreatePlan = (
-      callId: string,
-      name: string,
-      args: unknown,
-      source: CursorToolSource | undefined,
-    ): void => {
-      heldCreatePlans.set(callId, {
-        callId,
-        name,
-        args,
-        ...source === undefined ? {} : { source },
-      })
-    }
-    const flushHeldCreatePlan = (callId: string, extraArgs?: unknown): void => {
-      const held = heldCreatePlans.get(callId)
-      if (held === undefined) return
-      heldCreatePlans.delete(callId)
-      const args = extractPlanArg(extraArgs) !== undefined
-        ? extraArgs
-        : extractPlanArg(held.args) !== undefined
-          ? held.args
-          : fallbackCreatePlan?.callId === asToolCallId(callId)
-            ? { plan: fallbackCreatePlan.plan }
-            : held.args
-      rememberCreatePlan(callId, args)
-      mirroredCreatePlanCallIds.add(callId)
-      mapper.handle({
-        type: 'tool-start',
-        callId: held.callId,
-        name: held.name,
-        args,
-        ...held.source === undefined ? {} : { source: held.source },
-      })
-    }
-    const flushAllHeldCreatePlans = (): void => {
-      for (const callId of [...heldCreatePlans.keys()]) flushHeldCreatePlan(callId)
-    }
-    const mirrorCursorEvent = (event: CursorRawEvent): void => {
-      if (event.type === 'tool-start' && isCreatePlanInvocation(event.name, event.source)) {
-        rememberCreatePlan(event.callId, event.args)
-        if (mirroredCreatePlanCallIds.has(event.callId)) return
-        if (extractPlanArg(event.args) === undefined) {
-          holdCreatePlan(event.callId, event.name, event.args, event.source)
-          return
-        }
-        heldCreatePlans.delete(event.callId)
-        mirroredCreatePlanCallIds.add(event.callId)
-        mapper.handle(event)
-        return
-      }
-      if (event.type === 'tool-starts') {
-        const ready: Array<(typeof event.calls)[number]> = []
-        for (const call of event.calls) {
-          if (!isCreatePlanInvocation(call.name, call.source)) {
-            ready.push(call)
-            continue
-          }
-          rememberCreatePlan(call.callId, call.args)
-          if (mirroredCreatePlanCallIds.has(call.callId)) continue
-          if (extractPlanArg(call.args) === undefined) {
-            holdCreatePlan(call.callId, call.name, call.args, call.source)
-            continue
-          }
-          heldCreatePlans.delete(call.callId)
-          mirroredCreatePlanCallIds.add(call.callId)
-          ready.push(call)
-        }
-        const [firstReady] = ready
-        if (firstReady === undefined) return
-        mapper.handle(ready.length === 1
-          ? { type: 'tool-start', ...firstReady }
-          : { type: 'tool-starts', calls: ready })
-        return
-      }
-      if (event.type === 'tool-end' && (heldCreatePlans.has(event.callId) || isCreatePlanInvocation(event.name, event.source))) {
-        rememberCreatePlan(event.callId, event.args)
-        if (!mirroredCreatePlanCallIds.has(event.callId)) {
-          const held = heldCreatePlans.get(event.callId)
-          holdCreatePlan(
-            event.callId,
-            event.name,
-            extractPlanArg(event.args) !== undefined ? event.args : (held?.args ?? event.args),
-            event.source ?? held?.source,
-          )
-          flushHeldCreatePlan(event.callId, event.args)
-        }
-      }
-      mapper.handle(event)
-    }
-
-    let run: CursorRunHandle | undefined
-    let cancelSent = false
-    const onAbort = (): void => {
-      if (run === undefined || cancelSent) return
-      cancelSent = true
-      void run.cancel().catch((error: unknown) => {
-        this.ctx.logger.warn(`cursor agent loop: cancelling the run failed: ${errorChain(error)}`)
-      })
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-    const isAborted = (): boolean => signal.aborted
-    let runAcquired = false
-    try {
-      run = await bound.handle.send(sendInput, {
-        ...this.selectionOverrides(modelSpec, bound.hadCustomParams),
-        mode,
-        ...customTools === undefined
-          ? {}
-          : { customTools, isWaitingForUser: () => interactiveWaitCount > 0 },
-      })
-      runAcquired = true
-      if (isAborted()) {
-        onAbort()
-        throw signal.reason
-      }
-      for await (const event of run.stream()) {
-        if (isAborted()) break
-        mirrorCursorEvent(event)
-      }
-      flushAllHeldCreatePlans()
-      if (isAborted()) mapper.abort({ message: 'the run was cancelled', code: 'ABORTED' })
-      else mapper.succeed()
-    } catch (error: unknown) {
-      flushAllHeldCreatePlans()
-      if (isAborted()) {
-        // Always settle pending mirrored tool calls even when `live` was already
-        // committed before the tool started; otherwise `step/end` leaves open tools.
-        mapper.abort({ message: 'the run was cancelled', code: 'ABORTED' })
-      } else if (runAcquired) {
-        mapper.fail(failureOf(error))
-      } else {
-        throw error
-      }
-    } finally {
-      signal.removeEventListener('abort', onAbort)
-    }
-
-    if (isAborted()) {
-      const abortedLive = live
-      if (abortedLive !== undefined) {
-        const content = abortedLive.interruptedBlocks()
-        if (content.length > 0) {
-          commitSegment(abortedLive, true)
-        } else {
-          abortedLive.settle('assistant/attempt', () => this.session.append('assistant/attempt', {
-            turn,
-            step: abortedLive.step,
-            stream: abortedLive.stream,
-          }).seq)
-        }
-      }
-      throw signal.reason
     }
 
     const settlePlanTransition = async (): Promise<void> => {
@@ -926,9 +836,11 @@ export class CursorLoopAgent implements Agent {
         this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createPlanApprovedNotice()])
         return
       }
-      if (!planActive || planReviewState.handledInteractively || planReviewState.dismissed || fallbackCreatePlan === undefined) {
+      if (!planActive || planReviewState.dismissed || fallbackCreatePlan === undefined) {
         return
       }
+      if (reviewedPlanCallIds.has(fallbackCreatePlan.callId)) return
+      reviewedPlanCallIds.add(fallbackCreatePlan.callId)
       const outcome = await runPlanReview({
         ctx: this.loopCtx,
         agent: this,
@@ -941,36 +853,373 @@ export class CursorLoopAgent implements Agent {
         this.session.append('plan/mode', { active: false })
         this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createPlanApprovedNotice()])
       } else if (outcome.kind === 'revise') {
+        planReviewState.handledInteractively = true
         this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createPlanRevisionNotice(outcome.feedback)])
+      } else if (outcome.kind === 'dismissed') {
+        planReviewState.dismissed = true
       }
     }
 
-    if (live === undefined && committedSegments > 0) {
+    let transientRetries = 0
+    let checkpointRecoveries = 0
+
+    while (true) {
+      let live: AssistantStreamAttempt | undefined
+      let committedSegments = 0
+      const toolDescriptions = new Map<string, string>()
+      let lastTool: CursorLastToolSnapshot | undefined
+      const heldCreatePlans = new Map<string, {
+        readonly callId: string
+        name: string
+        args: unknown
+        source?: CursorToolSource
+      }>()
+      const mirroredCreatePlanCallIds = new Set<string>()
+
+      const ensureLive = (allowStepAdvance = true): AssistantStreamAttempt => {
+        if (live === undefined) {
+          if (allowStepAdvance) advanceStepIfNeeded()
+          live = new AssistantStreamAttempt(
+            this.session.id,
+            ++this.assistantAttemptCounter,
+            () => ++this.assistantStreamRevision,
+            turn,
+            currentStep,
+            (frame) => { this.dispatch.emit('agent/assistant-stream', { frame }) },
+          )
+          live.start()
+        }
+        return live
+      }
+
+      const mapper = new CursorEventMapper({
+        chunk: (chunk) => {
+          if (live === undefined && chunk.type === 'finish') {
+            if (chunk.reason.kind === 'stop' && committedSegments > 0) return
+            if (chunk.reason.kind === 'aborted') return
+            // Attach terminal error attempts to the current step instead of opening an empty phantom step.
+            if (chunk.reason.kind === 'error') {
+              ensureLive(false).push(chunk)
+              return
+            }
+          }
+          ensureLive().push(chunk)
+        },
+        beforeToolCall: () => {
+          if (live === undefined) return
+          if (live.blocks().length === 0) return
+          live.push({ type: 'finish', reason: { kind: 'stop' } })
+          commitSegment(live)
+          committedSegments += 1
+          live = undefined
+        },
+        toolCall: (callId: ToolCallId, name: string, argsJson: string) => {
+          if (name === EXIT_PLAN_MODE_TOOL) loggedExitPlanCallIds.add(callId)
+          toolDescriptions.set(callId, describeToolCall(name, argsJson))
+          this.session.append('tool/call', { turn, step: currentStep, callId, name, arguments: argsJson })
+        },
+        toolResult: (callId: ToolCallId, output: string, isError: boolean, meta) => {
+          const message = createToolResultMessage({
+            callId,
+            content: [{ type: 'text', text: output }],
+            isError,
+          })
+          this.session.append('tool/result', {
+            turn,
+            step: currentStep,
+            message,
+            ...isError ? { error: { name: 'CursorToolError', code: 'TOOL_ERROR', reason: output } } : {},
+          }, { surfaceOp: 'append' })
+          const detail = toolDescriptions.get(callId)
+          toolDescriptions.delete(callId)
+          lastTool = {
+            name: meta?.name ?? 'tool',
+            ...detail === undefined ? {} : { detail },
+            resultBytes: meta?.rawBytes ?? output.length,
+          }
+          if (!mapper.hasPendingTools) stepNeedsAdvance = true
+        },
+        debug: (message: string) => { this.ctx.logger.debug(`cursor agent loop: ${message}`) },
+      })
+
+      const rememberCreatePlan = (callId: string, args: unknown): void => {
+        if (!planActive || planReviewState.approved || planReviewState.dismissed) return
+        const extracted = extractPlanArg(args)
+        if (extracted === undefined) return
+        fallbackCreatePlan = { callId: asToolCallId(callId), plan: extracted }
+      }
+      const holdCreatePlan = (
+        callId: string,
+        name: string,
+        args: unknown,
+        source: CursorToolSource | undefined,
+      ): void => {
+        heldCreatePlans.set(callId, {
+          callId,
+          name,
+          args,
+          ...source === undefined ? {} : { source },
+        })
+      }
+      const flushHeldCreatePlan = (callId: string, extraArgs?: unknown): void => {
+        const held = heldCreatePlans.get(callId)
+        if (held === undefined) return
+        heldCreatePlans.delete(callId)
+        const args = extractPlanArg(extraArgs) !== undefined
+          ? extraArgs
+          : extractPlanArg(held.args) !== undefined
+            ? held.args
+            : fallbackCreatePlan?.callId === asToolCallId(callId)
+              ? { plan: fallbackCreatePlan.plan }
+              : held.args
+        rememberCreatePlan(callId, args)
+        mirroredCreatePlanCallIds.add(callId)
+        mapper.handle({
+          type: 'tool-start',
+          callId: held.callId,
+          name: held.name,
+          args,
+          ...held.source === undefined ? {} : { source: held.source },
+        })
+      }
+      const flushAllHeldCreatePlans = (): void => {
+        for (const callId of [...heldCreatePlans.keys()]) flushHeldCreatePlan(callId)
+      }
+      const mirrorCursorEvent = (event: CursorRawEvent): void => {
+        if (event.type === 'tool-start' && isCreatePlanInvocation(event.name, event.source)) {
+          rememberCreatePlan(event.callId, event.args)
+          if (mirroredCreatePlanCallIds.has(event.callId)) return
+          if (extractPlanArg(event.args) === undefined) {
+            holdCreatePlan(event.callId, event.name, event.args, event.source)
+            return
+          }
+          heldCreatePlans.delete(event.callId)
+          mirroredCreatePlanCallIds.add(event.callId)
+          mapper.handle(event)
+          return
+        }
+        if (event.type === 'tool-starts') {
+          const ready: Array<(typeof event.calls)[number]> = []
+          for (const call of event.calls) {
+            if (!isCreatePlanInvocation(call.name, call.source)) {
+              ready.push(call)
+              continue
+            }
+            rememberCreatePlan(call.callId, call.args)
+            if (mirroredCreatePlanCallIds.has(call.callId)) continue
+            if (extractPlanArg(call.args) === undefined) {
+              holdCreatePlan(call.callId, call.name, call.args, call.source)
+              continue
+            }
+            heldCreatePlans.delete(call.callId)
+            mirroredCreatePlanCallIds.add(call.callId)
+            ready.push(call)
+          }
+          const [firstReady] = ready
+          if (firstReady === undefined) return
+          mapper.handle(ready.length === 1
+            ? { type: 'tool-start', ...firstReady }
+            : { type: 'tool-starts', calls: ready })
+          return
+        }
+        if (event.type === 'tool-end' && (heldCreatePlans.has(event.callId) || isCreatePlanInvocation(event.name, event.source))) {
+          rememberCreatePlan(event.callId, event.args)
+          if (!mirroredCreatePlanCallIds.has(event.callId)) {
+            const held = heldCreatePlans.get(event.callId)
+            holdCreatePlan(
+              event.callId,
+              event.name,
+              extractPlanArg(event.args) !== undefined ? event.args : (held?.args ?? event.args),
+              event.source ?? held?.source,
+            )
+            flushHeldCreatePlan(event.callId, event.args)
+          }
+        }
+        mapper.handle(event)
+      }
+
+      let run: CursorRunHandle | undefined
+      let cancelSent = false
+      const onAbort = (): void => {
+        if (run === undefined || cancelSent) return
+        cancelSent = true
+        void run.cancel().catch((error: unknown) => {
+          this.ctx.logger.warn(`cursor agent loop: cancelling the run failed: ${errorChain(error)}`)
+        })
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      cancelDismissedRun = onAbort
+      const isAborted = (): boolean => signal.aborted
+      let runAcquired = false
+      try {
+        const baseCallOptions = {
+          ...this.selectionOverrides(modelSpec, currentBound.hadCustomParams),
+          ...customTools === undefined
+            ? {}
+            : { customTools, isWaitingForUser: () => interactiveWaitCount > 0 },
+        }
+        if (nextInvocation.kind === 'resume-turn' && currentBound.handle.resumeTurn !== undefined) {
+          run = await currentBound.handle.resumeTurn(baseCallOptions)
+        } else if (nextInvocation.kind === 'send') {
+          run = await currentBound.handle.send(nextInvocation.input, { ...baseCallOptions, mode })
+        } else {
+          run = await currentBound.handle.send(initialRequestText, { ...baseCallOptions, mode })
+        }
+        runAcquired = true
+        if (isAborted()) {
+          onAbort()
+          throw signal.reason
+        }
+        for await (const event of run.stream()) {
+          if (isAborted()) break
+          mirrorCursorEvent(event)
+        }
+        flushAllHeldCreatePlans()
+        this.settleCursorRun(mapper, isAborted, planReviewState.dismissed)
+      } catch (error: unknown) {
+        flushAllHeldCreatePlans()
+        if (isAborted()) {
+          // Always settle pending mirrored tool calls even when `live` was already
+          // committed before the tool started; otherwise `step/end` leaves open tools.
+          mapper.abort({ message: 'the run was cancelled', code: 'ABORTED' })
+        } else if (planReviewState.dismissed && runAcquired) {
+          mapper.succeedLocalCancel()
+        } else if (runAcquired) {
+          mapper.fail(failureOf(error))
+        } else {
+          throw error
+        }
+      } finally {
+        signal.removeEventListener('abort', onAbort)
+      }
+
+      if (isAborted()) {
+        const abortedLive = live
+        if (abortedLive !== undefined) {
+          const content = abortedLive.interruptedBlocks()
+          if (content.length > 0) {
+            commitSegment(abortedLive, true)
+            committedSegments += 1
+          } else {
+            abortedLive.settle('assistant/attempt', () => this.session.append('assistant/attempt', {
+              turn,
+              step: abortedLive.step,
+              stream: abortedLive.stream,
+            }).seq)
+          }
+        }
+        throw signal.reason
+      }
+
+      if (live === undefined && committedSegments > 0) {
+        await settlePlanTransition()
+        return { kind: 'completed' }
+      }
+      const activeLive = live ?? (() => {
+        const created = ensureLive()
+        created.push({ type: 'finish', reason: { kind: 'stop' } })
+        return created
+      })()
+      const finish = activeLive.finish
+      if (finish.kind === 'error') {
+        activeLive.settle('assistant/attempt', () => this.session.append('assistant/attempt', {
+          turn,
+          step: activeLive.step,
+          stream: activeLive.stream,
+        }).seq)
+
+        const rawErrorCode = mapper.terminalErrorCode
+        const failureKind = classifyCursorFailure(finish.failure, rawErrorCode, lastTool)
+        if (
+          failureKind === 'transient'
+          && transientRetries < this.services.recovery.maxTransientRetries
+          && currentBound.handle.resumeTurn !== undefined
+        ) {
+          const delayMs = this.services.recovery.retryBaseDelayMs * (2 ** transientRetries)
+          transientRetries += 1
+          this.ctx.logger.warn(
+            `cursor agent loop: transient ${finish.failure.code} failure; retrying via resumeTurn (${String(transientRetries)}/${String(this.services.recovery.maxTransientRetries)}) after ${String(delayMs)} ms`,
+          )
+          await sleepAbortable(delayMs, signal)
+          signal.throwIfAborted()
+          stepNeedsAdvance = true
+          nextInvocation = { kind: 'resume-turn' }
+          continue
+        }
+
+        if (
+          failureKind === 'resource-exhausted'
+          && checkpointRecoveries < this.services.recovery.maxCheckpointRecoveries
+        ) {
+          checkpointRecoveries += 1
+          this.ctx.logger.warn(
+            `cursor agent loop: ${rawErrorCode ?? finish.failure.code} failure; attempting in-turn checkpoint recovery (${String(checkpointRecoveries)}/${String(this.services.recovery.maxCheckpointRecoveries)})`,
+          )
+          const summarized = await this.trySummarizeHandle(currentBound.handle, signal)
+          signal.throwIfAborted()
+          if (summarized) {
+            const notice = createRecoveryNotice({
+              failure: finish.failure,
+              ...rawErrorCode === undefined ? {} : { rawErrorCode },
+              strategy: 'summarize',
+              ...lastTool === undefined ? {} : { lastTool },
+            })
+            stepNeedsAdvance = true
+            advanceStepIfNeeded()
+            this.session.append('user/message', notice, { surfaceOp: 'append' })
+            const noticeText = notice.content.flatMap(b => b.type === 'text' ? [b.text] : []).join('\n')
+            nextInvocation = { kind: 'send', input: formatRequestText(undefined, noticeText) }
+            continue
+          }
+
+          // Summarize failed or is unavailable: the Cursor checkpoint is poisoned, so switch to a clean agent.
+          currentBound = await this.recreateHandle(modelSpec, cwd)
+          signal.throwIfAborted()
+          const notice = createRecoveryNotice({
+            failure: finish.failure,
+            ...rawErrorCode === undefined ? {} : { rawErrorCode },
+            strategy: 'recreate',
+            ...lastTool === undefined ? {} : { lastTool },
+          })
+          stepNeedsAdvance = true
+          advanceStepIfNeeded()
+          this.session.append('user/message', notice, { surfaceOp: 'append' })
+          const noticeText = notice.content.flatMap(b => b.type === 'text' ? [b.text] : []).join('\n')
+          nextInvocation = { kind: 'send', input: formatRequestText(currentBound.bootstrapPrefix, noticeText) }
+          continue
+        }
+
+        throw LlmError.fromFailure(finish.failure)
+      }
+
+      commitSegment(activeLive)
+      committedSegments += 1
+      if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
       await settlePlanTransition()
       return { kind: 'completed' }
     }
-    const activeLive = live ?? (() => {
-      const created = ensureLive()
-      created.push({ type: 'finish', reason: { kind: 'stop' } })
-      return created
-    })()
-    const finish = activeLive.finish
-    if (finish.kind === 'error') {
-      activeLive.settle('assistant/attempt', () => this.session.append('assistant/attempt', {
-        turn,
-        step: activeLive.step,
-        stream: activeLive.stream,
-      }).seq)
-      throw LlmError.fromFailure(finish.failure)
-    }
-
-    commitSegment(activeLive)
-    if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
-    await settlePlanTransition()
-    return { kind: 'completed' }
   }
 
   /* jscpd:ignore-end */
+  /**
+   * Settle the mapper after a Cursor run ends. A user abort is an aborted
+   * finish. Dismissing a plan review cancels the Cursor run so the turn can
+   * end, and that local cancel is a successful stop. Any other `CANCELLED`
+   * status remains a failure.
+   * @param mapper - mapper for the run that just ended.
+   * @param isAborted - whether the DSH turn signal is aborted.
+   * @param dismissed - whether the user dismissed the plan review.
+   */
+  private settleCursorRun(
+    mapper: CursorEventMapper,
+    isAborted: () => boolean,
+    dismissed: boolean,
+  ): void {
+    if (isAborted()) mapper.abort({ message: 'the run was cancelled', code: 'ABORTED' })
+    else if (dismissed) mapper.succeedLocalCancel()
+    else mapper.succeed()
+  }
+
   /** Per-send model and parameter override; forwards reasoning effort changes on live handles. */
   private selectionOverrides(
     modelSpec: CursorModelSelectionSpec,

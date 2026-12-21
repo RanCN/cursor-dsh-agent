@@ -180,6 +180,7 @@
     { "path": "./packages/client/ui-trajectory/tsconfig.host.json" },
     { "path": "./packages/client/hmr/tsconfig.host.json" },
     { "path": "./packages/client/ui-session-status/tsconfig.host.json" },
+    { "path": "./packages/client/ui-session-notifications/tsconfig.host.json" },
     { "path": "./packages/connector/cli-account" },
     { "path": "./packages/connector/upstream-skills" },
     { "path": "./packages/util/time" },

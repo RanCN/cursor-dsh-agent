@@ -1,6 +1,7 @@
+import { Buffer } from 'node:buffer'
 import { describe, expect, it } from 'vitest'
 import type { ContentBlock, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { CursorEventMapper, type CursorEventSink } from '../src/event-mapper.ts'
+import { CursorEventMapper, sanitizeToolResultForLog, type CursorEventSink } from '../src/event-mapper.ts'
 import type { CursorRawEvent } from '../src/cursor-client.ts'
 
 interface Captured {
@@ -245,5 +246,77 @@ describe('CursorEventMapper', () => {
     mapper.succeed()
     expect(order.indexOf('chunk:block-end')).toBeLessThan(order.indexOf('beforeToolCall'))
     expect(order.indexOf('beforeToolCall')).toBeLessThan(order.indexOf('toolCall:read'))
+  })
+
+  it('fails a Cursor CANCELLED status on a normal succeed', () => {
+    const { mapper, captured } = harness()
+    mapper.handle({ type: 'status', status: 'CANCELLED' })
+    mapper.succeed()
+    expect(captured.chunks.at(-1)).toEqual({
+      type: 'finish',
+      reason: { kind: 'error', failure: { message: 'Cursor run was cancelled', code: 'ABORTED' } },
+    })
+  })
+
+  it('stops cleanly when this loop cancelled the run after a plan-review dismissal', () => {
+    const { mapper, captured } = harness()
+    mapper.handle({ type: 'text', text: 'plan ready' })
+    mapper.handle({ type: 'status', status: 'CANCELLED' })
+    mapper.succeedLocalCancel()
+    mapper.succeedLocalCancel()
+    expect(captured.chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+    expect(captured.chunks.filter(chunk => chunk.type === 'finish')).toHaveLength(1)
+  })
+
+  it('still fails a Cursor status error after a local plan-review cancel', () => {
+    const { mapper, captured } = harness()
+    mapper.handle({ type: 'status', status: 'ERROR', message: 'transport down' })
+    mapper.handle({ type: 'status', status: 'CANCELLED' })
+    mapper.succeedLocalCancel()
+    expect(captured.chunks.at(-1)).toEqual({
+      type: 'finish',
+      reason: { kind: 'error', failure: { message: 'transport down', code: 'TRANSPORT' } },
+    })
+  })
+
+  it('preserves structured Cursor errorCode and maps RESOURCE_EXHAUSTED to RATE_LIMIT', () => {
+    const { mapper, captured } = harness()
+    mapper.handle({
+      type: 'status',
+      status: 'ERROR',
+      errorCode: '[RESOURCE_EXHAUSTED] Unable to reach the model provider',
+      message: 'Unable to reach the model provider',
+    })
+    mapper.succeed()
+    expect(mapper.terminalErrorCode).toBe('[RESOURCE_EXHAUSTED] Unable to reach the model provider')
+    expect(captured.chunks.at(-1)).toEqual({
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: { message: 'Unable to reach the model provider', code: 'RATE_LIMIT' },
+      },
+    })
+  })
+
+  it('sanitizes raw binary Buffers and oversized base64 payloads before mirroring tool/result', () => {
+    const rawBuffer = Buffer.alloc(12_345, 9)
+    const sanitized = sanitizeToolResultForLog({
+      status: 'success',
+      value: {
+        content: [
+          { text: { text: 'Took a screenshot.' } },
+          { image: { data: rawBuffer } },
+          { image: { data: { type: 'Buffer', data: [137, 80, 78, 71] } } },
+          { type: 'image', mimeType: 'image/jpeg', data: 'A'.repeat(8_000) },
+        ],
+      },
+    })
+    expect(sanitized.omittedBytes).toBe(12_345 + 4 + 6_000)
+    const json = JSON.stringify(sanitized.value)
+    expect(json).toContain('Took a screenshot.')
+    expect(json).toContain('"omittedBytes":12345')
+    expect(json).toContain('"omittedBytes":4')
+    expect(json).toContain('[binary data omitted: 6000 bytes]')
+    expect(json.length).toBeLessThan(400)
   })
 })

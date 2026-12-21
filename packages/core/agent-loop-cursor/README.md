@@ -57,6 +57,9 @@ Configuration fields:
 | `stallTimeoutMs` | No-event watchdog for one run; `0` disables it. |
 | `modelSwitchPolicy` | `recreate` starts a new Cursor agent on a model change; `pass-through` sends the new model with each run. |
 | `bootstrapHistoryMaxChars` | Bound on the history prefix replayed into a recreated agent. |
+| `mcpImageCompression` | Local stdio MCP image compression (`enabled`, `maxDimension`, `targetBytes`, `maxBytes`, sliding-window `maxWindowBytes`/`maxWindowImages`/`windowMs`, `qualities`, `excludeServers`). Over-budget images spill to disk and return an error notice to the model instead of crashing the run. |
+| `recovery` | In-turn failure recovery (`maxTransientRetries`, `maxCheckpointRecoveries`, `retryBaseDelayMs`) using `resumeTurn()`, `summarize()`, and clean agent rebind on poisoned checkpoints. |
+| `promptImageTarget` | Target dimensions and byte limits (`maxDimension`, `maxBytes`, `targetBytes`) when projecting user-attached images through `AttachmentStore.readImageRequest()`. |
 
 The model selector writes `model/selection`; the next step reads it through `agent.model.current()` and records the route in `request/header`. A missing or malformed key fails the first run with an `AUTH` error that names saving the key on the Models page, signing in to Cursor, or exporting `CURSOR_API_KEY`.
 
@@ -71,16 +74,20 @@ The model selector writes `model/selection`; the next step reads it through `age
 | `agent.ts` | `CursorLoopAgent`: inbox phases, turn and step boundaries, cancellation, and one Cursor run per step. |
 | `session-binding.ts` | `dshSessionId` ↔ `cursorAgentId` bindings, the per-Session serialization lock, and resume-expiry recovery. |
 | `cursor-client.ts` | Credential resolution, stable raw-event vocabulary, the `CursorSdkBackend` boundary, and the official `@cursor/sdk` adapter. |
-| `event-mapper.ts` | Delta-safe text and reasoning blocks, tool-call mirroring, and unfinished-tool settlement. |
+| `event-mapper.ts` | Delta-safe text and reasoning blocks, binary-sanitized tool-call mirroring, structured status error mapping, and unfinished-tool settlement. |
+| `mcp-image-compress.ts` | Pure `sharp`-backed MCP image compression, sliding-window inline byte tracking, and over-budget refusal formatting. |
+| `mcp-image-proxy.ts` | Stdio `McpServerConfig` wrapping and worker entry resolution across source and built layouts. |
+| `mcp-image-proxy-worker.ts` | Standalone stdio JSON-RPC 2.0 proxy worker compressing or rejecting MCP `tools/call` images before they reach `@cursor/sdk`. |
+| `recovery.ts` | Failure classification (`transient`, `resource-exhausted`, `fatal`), durable `cursor-recovery` notices, and recent tool-action summaries. |
 | `inbox.ts` | The durable inbox projection and command facade shared by DSH queue consumers. |
 | `assistant-stream.ts` | `start`/`chunk`/`end` frames and the compact stream stored beside the assistant message. |
 | `model-catalog.ts` | The virtual `cursor-sdk` provider route, configurable Models-page registration, and model list. |
 | `auth.ts` | Cursor login flow and the `cursor` Remote that starts, cancels, reports, and signs out of that login. |
 | `login-record.ts` | Grant payload stored at `agent-loop-cursor/login`; configuration surfaces never receive the minted key. |
 
-A step claims its inbox batch, logs the user messages and request envelope, resolves or creates the bound Cursor agent, and streams one run. Cursor tool calls are appended as `tool/call` and their results as `tool/result`; DSH `ctx.tools` is never invoked. Plan Mode mirrors both the custom `exit_plan_mode` tool and Cursor's built-in `createPlan` call as `exit_plan_mode`; a `createPlan` call is written to `tool/call` only after its Markdown plan is complete. Cancellation calls `Run.cancel()`, stores the visible prefix as an interrupted assistant message, and settles any unfinished tool as an error so no card stays running.
+A step claims its inbox batch, logs the user messages and request envelope, resolves or creates the bound Cursor agent, and streams one run. Cursor tool calls are appended as `tool/call` and their results as `tool/result`; DSH `ctx.tools` is never invoked. Plan Mode mirrors both the custom `exit_plan_mode` tool and Cursor's built-in `createPlan` call as `exit_plan_mode`; a `createPlan` call is written to `tool/call` only after its Markdown plan is complete. Each new submission is reviewed again, including after a revision in the same run. Dismissing a review cancels the Cursor run so the turn ends successfully while plan mode stays active; the resulting Cursor `CANCELLED` status is not a run failure. User or parent cancellation calls `Run.cancel()`, stores the visible prefix as an interrupted assistant message, and settles any unfinished tool as an error so no card stays running.
 
-The binding store prefers a mounted `storageDomain` (domain `cursor_agent_sessions`) and otherwise uses the configured JSON file or memory. A resume that reports a missing agent recreates it and prefixes that prompt with a bounded, labeled history summary; authentication and transport failures propagate instead.
+The binding store prefers a mounted `storageDomain` (domain `cursor_agent_sessions`) and otherwise uses the configured JSON file or memory. A resume that reports a missing agent recreates it and prefixes that prompt with a bounded, labeled history summary. Transient failures retry via `resumeTurn()` within `recovery.maxTransientRetries`; `RESOURCE_EXHAUSTED` failures try `summarize()` first and otherwise recreate a clean agent and log a durable `cursor-recovery` notice before continuing inside the same turn. Authentication and invalid-request failures propagate immediately.
 
 -----
 
@@ -115,7 +122,7 @@ Every Cursor run is an independent Cursor-managed request. This package reuses n
 
 #### What the model sees
 
-When a missing or expired Cursor agent is recreated, or a model switch recreates it under `recreate`, the next prompt starts with a labeled block between `<<<conversation-history` and `conversation-history>>>`. It names the earlier user and assistant text, states that it is reference only, and keeps the newest `bootstrapHistoryMaxChars` characters.
+When a missing or expired Cursor agent is recreated, a model switch recreates it under `recreate`, or `RESOURCE_EXHAUSTED` recovery replaces a poisoned checkpoint, the next prompt starts with a labeled block between `<<<conversation-history` and `conversation-history>>>`. It names the earlier user text, assistant text, and recent tool calls, states that it is reference only, and keeps the newest `bootstrapHistoryMaxChars` characters; checkpoint recovery also logs and appends a `[DSH Automatic Recovery Notice]` telling the model what failed and not to repeat large inline screenshots.
 
 #### Token effect
 

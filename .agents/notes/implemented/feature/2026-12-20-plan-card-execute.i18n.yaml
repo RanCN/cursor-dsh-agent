@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-20-plan-card-execute.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-20-plan-card-execute.md
+/agent-note-latest-plan-cards-can-approve-a-submitted-plan:
+  en: 80260cf610838667
+  zh: ed94cddb9c935df4
+/agent-note-latest-plan-cards-can-approve-a-submitted-plan/problem:
+  en: f680f37f233f28e1
+  zh: c120f2cf62a24a42
+/agent-note-latest-plan-cards-can-approve-a-submitted-plan/decision:
+  en: 55e399abc0710614
+  zh: 50d9646aa14d59b3
+/agent-note-latest-plan-cards-can-approve-a-submitted-plan/alternatives-considered:
+  en: dbd5237d9fee4bef
+  zh: 9cd860654d20653e
+/agent-note-latest-plan-cards-can-approve-a-submitted-plan/consequences:
+  en: 9790e8a9322881c8
+  zh: 081f4fc8daacb314

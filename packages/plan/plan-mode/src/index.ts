@@ -2,7 +2,8 @@
  * Plan mode is logged per-agent collaboration state: while active, a
  * deployment-owned guidance section is included in each model request, and
  * `exit_plan_mode` presents the completed plan for user review, while the
- * `/plan off` command lets a user leave directly. Sandbox mode and approval
+ * `/plan off` command lets a user leave directly and `/plan approve` approves
+ * the latest submitted plan. Sandbox mode and approval
  * policy enforce restrictions independently and do not read or write plan
  * state.
  *
@@ -34,13 +35,14 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
-import { UserQuestionError, type AskUserQuestionAnswer } from '@deepseek-ai/dsh-user-questions'
+import { approveHeldPlanReview, askPlanReview, UserQuestionError, type AskUserQuestionAnswer } from '@deepseek-ai/dsh-user-questions'
 import type { CommandDefinitionId, CommandId } from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { PlanProjection, PlanUnitState } from './types.ts'
 import { PlanModeError } from './error.ts'
+import { submittedPlanCallId } from './submitted-plan.ts'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'plan-mode': { kind: 'plan-mode' } & ContextFormed
@@ -48,7 +50,6 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 export type * from './types.ts'
 export { PlanModeError, type PlanModeErrorCode } from './error.ts'
-
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /**
@@ -128,24 +129,36 @@ const planUnitStateSchema: ZodType<PlanUnitState> = zod.object({
     wanted: zod.boolean(),
   }).strict().nullable(),
   entered: zod.boolean(),
+  latestCallId: zod.string().nullable(),
 }).strict()
 
 /** Wire payload schema of the `plan` projection. */
 const planProjectionSchema: ZodType<PlanProjection> = zod.object({
   active: zod.boolean(),
   pending: zod.boolean(),
+  latestCallId: zod.string().nullable(),
 })
+
+/** Whether a `/plan` argument selects inactive mode (`off` or `approve`). */
+function planCommandWantsActive(args: string): boolean {
+  const token = args.trim()
+  return token !== 'off' && token !== 'approve'
+}
 
 /** Projection of logged plan selections and committed mode. */
 export const planProjectionDefinition = {
   key: 'plan',
-  stateVersion: 5,
+  stateVersion: 6,
   stateSchema: planUnitStateSchema,
-  init: () => ({ active: false, wanted: null, running: null, entered: false }),
+  init: () => ({ active: false, wanted: null, running: null, entered: false, latestCallId: null }),
   apply: (state, event) => {
+    const submitted = submittedPlanCallId(event)
+    if (submitted !== undefined) {
+      return submitted === state.latestCallId ? state : { ...state, latestCallId: submitted }
+    }
     if (event.type === 'command/run' && event.data.name === 'plan') {
       if (event.data.args === undefined) return state
-      const wanted = event.data.args.trim() !== 'off'
+      const wanted = planCommandWantsActive(event.data.args)
       return { ...state, running: { commandId: event.data.commandId, wanted } }
     }
     if (event.type === 'command/done' && event.data.commandId === state.running?.commandId) {
@@ -163,7 +176,11 @@ export const planProjectionDefinition = {
     viewSchema: planProjectionSchema,
     view: (state) => {
       const wanted = state.running?.wanted ?? state.wanted
-      return { active: state.active, pending: wanted !== null && wanted !== state.active }
+      return {
+        active: state.active,
+        pending: wanted !== null && wanted !== state.active,
+        latestCallId: state.latestCallId,
+      }
     },
   },
 } satisfies ProjectionDefinition<'plan', PlanUnitState>
@@ -171,7 +188,7 @@ export const planProjectionDefinition = {
 /**
  * `ctx.planMode`: owns logged plan state, applies and narrates selected state at step start,
  * the `plan:policy` section, the `/plan` command, and the exit tool it adds per Agent.
- * Client carriers expose the projection's cropped `{ active, pending }` view.
+ * Client carriers expose the projection's cropped `{ active, pending, latestCallId }` view.
  * Agent prompt assembly fails while the projection reader is not ready;
  * callers must await plugin activation before running an agent.
  */
@@ -266,12 +283,13 @@ export class PlanModeController extends Service {
         definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-plan-mode'),
         name: 'plan',
         description: 'Enter or leave plan mode',
-        input: { hint: '[off|message]', attachments: true },
+        input: { hint: '[off|approve|message]', attachments: true },
         handler: ({ agent, rawInput, attachments }) => {
           const message = rawInput.trim()
-          if (message === 'off' && attachments.length > 0) {
-            return { kind: 'error', text: 'Attachments cannot accompany /plan off.' }
+          if ((message === 'off' || message === 'approve') && attachments.length > 0) {
+            return { kind: 'error', text: `Attachments cannot accompany /plan ${message}.` }
           }
+          if (message === 'approve') return this.approve(agent)
           if (message === 'off') {
             switch (this.set(agent, false)) {
               case 'committed':
@@ -351,7 +369,7 @@ export class PlanModeController extends Service {
         }
         let answer: AskUserQuestionAnswer
         try {
-          answer = await interaction.ask({
+          answer = await askPlanReview(agent.session, exec.signal, signal => interaction.ask({
             questions: [{
               id: REVIEW_ID,
               header: 'Plan review',
@@ -367,8 +385,8 @@ export class PlanModeController extends Service {
               intent: { kind: 'plan-review', approve: APPROVE_LABEL, callId: exec.callId },
             }],
             agent,
-            signal: exec.signal,
-          })
+            signal,
+          }))
         } catch (cause: unknown) {
           // A dismissed review is not a failed one: the user took the turn back
           // to say something the two options do not cover, so the turn ends
@@ -499,6 +517,47 @@ export class PlanModeController extends Service {
     this.offerExit(agent)
     agent.inject(this.narration(active))
     return 'committed'
+  }
+
+  /**
+   * Approve the latest submitted plan: settle a waiting review, or leave plan
+   * mode and start implementation.
+   * @param agent - Agent whose plan to approve.
+   * @returns the command result shown to the user.
+   */
+  approve(agent: Agent): { kind: 'success'; text: string } | { kind: 'error'; text: string } {
+    if (approveHeldPlanReview(agent.session)) {
+      return { kind: 'success', text: 'Plan approved.' }
+    }
+    if (!this.selectedActive(agent.session) && !this.loggedActive(agent.session)) {
+      return { kind: 'error', text: 'Plan mode is not active.' }
+    }
+    if (this.planState(agent.session).latestCallId === null) {
+      return { kind: 'error', text: 'No submitted plan to approve.' }
+    }
+    const notice = this.approvedNotice()
+    if (this.hasOpenTurn(agent.session)) {
+      this.pendingIntents.set(agent.session, { active: false, narrate: false })
+      this.offerExit(agent)
+      agent.steer(notice)
+      return { kind: 'success', text: 'Plan approved (implementation starts from the next step).' }
+    }
+    if (this.loggedActive(agent.session)) {
+      agent.session.append('plan/mode', { active: false })
+      this.pendingIntents.delete(agent.session)
+      this.offerExit(agent)
+    }
+    agent.followup(notice)
+    return { kind: 'success', text: 'Plan approved.' }
+  }
+
+  /** Build the notice queued when the user approves a submitted plan. */
+  private approvedNotice(): UserMessage {
+    const text = 'The user approved the plan and exited plan mode. Carry out the approved plan now.'
+    return createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: 'plan-mode', form: 'notice', summary: text },
+    })
   }
 
   /** Commit a pending transition and return its notice for user selections. */

@@ -178,6 +178,12 @@ export interface Config {
   modelSwitchPolicy: 'recreate' | 'pass-through'
   /** Bound on the history prefix replayed into a recreated Cursor agent. */
   bootstrapHistoryMaxChars: number
+  /** Local stdio MCP screenshot compression and dual inline-budget guard settings. */
+  mcpImageCompression?: McpImageCompressionConfig
+  /** In-turn transient retry and poisoned-checkpoint recovery settings. */
+  recovery?: CursorRecoveryConfig
+  /** Compression budget when projecting user-attached images into Cursor prompts. */
+  promptImageTarget?: CursorPromptImageTargetConfig
 }
 
 /** One cloud-runtime repository selection. */
@@ -186,6 +192,48 @@ export interface CursorCloudRepoConfig {
   url: string
   /** Branch, tag, or commit the cloud agent starts from. */
   startingRef?: string
+}
+
+/** Mutable Schemastery-compatible configuration for local stdio MCP image compression. */
+export interface McpImageCompressionConfig {
+  /** Whether local stdio MCP image compression is active. */
+  enabled: boolean
+  /** Maximum long-edge pixel dimension before downscaling. */
+  maxDimension: number
+  /** Preferred encoded byte target; the quality ladder stops at the first fit. */
+  targetBytes: number
+  /** Hard per-image byte ceiling; images still above this are spilled and rejected. */
+  maxBytes: number
+  /** Hard cumulative inline image byte ceiling inside the sliding window. */
+  maxWindowBytes: number
+  /** Hard cumulative inline image count inside the sliding window. */
+  maxWindowImages: number
+  /** Sliding-window duration in milliseconds for cumulative inline image budgets. */
+  windowMs: number
+  /** Ordered lossy quality ladder (highest to lowest, 1-100). */
+  qualities: number[]
+  /** Server names excluded from proxy wrapping. */
+  excludeServers: string[]
+}
+
+/** Recovery policy for failed Cursor runs inside one DSH turn. */
+export interface CursorRecoveryConfig {
+  /** Maximum bounded `resumeTurn()` retries for transient transport or rate-limit errors. */
+  maxTransientRetries: number
+  /** Maximum checkpoint recoveries (`summarize()` or clean agent recreate) for `RESOURCE_EXHAUSTED` / context failures. */
+  maxCheckpointRecoveries: number
+  /** Base exponential backoff delay in milliseconds before retrying a transient failure. */
+  retryBaseDelayMs: number
+}
+
+/** Target dimensions and byte budget when projecting user-attached images for Cursor prompts. */
+export interface CursorPromptImageTargetConfig {
+  /** Maximum long-edge dimension in pixels for prompt image attachments. */
+  maxDimension: number
+  /** Hard encoded byte limit per prompt image attachment. */
+  maxBytes: number
+  /** Preferred encoded byte target for the quality ladder. */
+  targetBytes: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-loop-cursor -->
@@ -6747,6 +6795,7 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-schedule` | — | [`packages/client/ui-schedule/src/index.ts`](../packages/client/ui-schedule/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-secret-mask` | — | [`packages/client/ui-secret-mask/src/index.ts`](../packages/client/ui-secret-mask/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-session` | — | [`packages/client/ui-session/src/index.ts`](../packages/client/ui-session/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-session-notifications` | — | [`packages/client/ui-session-notifications/src/index.ts`](../packages/client/ui-session-notifications/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-session-panel` | — | [`packages/client/ui-session-panel/src/index.ts`](../packages/client/ui-session-panel/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-session-status` | `remoteAccess` · `sessions` · `sessionPersistence` · `typert` | [`packages/client/ui-session-status/src/index.ts`](../packages/client/ui-session-status/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings` | — | [`packages/client/ui-settings/src/index.ts`](../packages/client/ui-settings/src/index.ts) |

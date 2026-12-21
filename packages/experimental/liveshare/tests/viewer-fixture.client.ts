@@ -1233,15 +1233,27 @@ function buildAlphaLog(presented = false): SessionEvent[] {
  * `plan/mode` commits one. `wanted` is exposed for the prompt boundary (the
  * fixture's step/start parallel).
  */
-function foldPlan(log: readonly SessionEvent[]): { active: boolean; pending: boolean; wanted: boolean | null } {
+function foldPlan(log: readonly SessionEvent[]): {
+  active: boolean
+  pending: boolean
+  wanted: boolean | null
+  latestCallId: string | null
+} {
   let active = false
   let wanted: boolean | null = null
   let running: { commandId: CommandId; wanted: boolean } | null = null
+  let latestCallId: string | null = null
   for (const event of log) {
+    const submitted = submittedPlanCallId(event)
+    if (submitted !== undefined) {
+      latestCallId = submitted
+      continue
+    }
     if (event.type === 'command/run' && event.data.name === 'plan') {
       const args = event.data.args
       if (typeof args !== 'string') continue
-      running = { commandId: event.data.commandId, wanted: args.trim() !== 'off' }
+      const token = args.trim()
+      running = { commandId: event.data.commandId, wanted: token !== 'off' && token !== 'approve' }
     } else if (event.type === 'command/done'
       && running !== null
       && event.data.commandId === running.commandId) {
@@ -1253,13 +1265,36 @@ function foldPlan(log: readonly SessionEvent[]): { active: boolean; pending: boo
     }
   }
   const selected = running?.wanted ?? wanted
-  return { active, pending: selected !== null && selected !== active, wanted: selected }
+  return { active, pending: selected !== null && selected !== active, wanted: selected, latestCallId }
+}
+
+/** Read a complete submitted `exit_plan_mode` call id from a native or PTC event. */
+function submittedPlanCallId(event: SessionEvent): string | undefined {
+  if (event.type !== 'tool/call' && event.type !== 'tool/ptc-dispatch-start' && event.type !== 'tool/ptc-dispatch') {
+    return undefined
+  }
+  if (event.data.name !== 'exit_plan_mode') return undefined
+  const callId = event.type === 'tool/call' ? event.data.callId : event.data.subCallId
+  if (callId === '') return undefined
+  let args: unknown = event.data.arguments
+  if (event.type === 'tool/call') {
+    if (typeof args !== 'string') return undefined
+    try {
+      const parsed: unknown = JSON.parse(args)
+      args = parsed
+    } catch (_error) {
+      // Malformed model JSON stays on the generic tool row and is not a submitted plan.
+      return undefined
+    }
+  }
+  if (typeof args !== 'object' || args === null || Array.isArray(args) || !('plan' in args)) return undefined
+  return typeof args.plan === 'string' && /^#\s+\S/.test(args.plan.trim()) ? callId : undefined
 }
 
 /** The plan projection's wire view over the full log. */
-function planViewOf(log: readonly SessionEvent[]): { active: boolean; pending: boolean } {
+function planViewOf(log: readonly SessionEvent[]): { active: boolean; pending: boolean; latestCallId: string | null } {
   const plan = foldPlan(log)
-  return { active: plan.active, pending: plan.pending }
+  return { active: plan.active, pending: plan.pending, latestCallId: plan.latestCallId }
 }
 
 /** Fixture parallel of the host's projection units: whole current values per key over the full log. */
@@ -1552,7 +1587,7 @@ function projectionValuesOf(log: readonly SessionEvent[]): Record<string, unknow
   values['todos'] = backscanTodos(log) ?? null
   // Always present (permission service composed): the whole select.
   values['permissions'] = permissionSelectOf(log)
-  // Always present (plan-mode unit composed): the {active, pending} view.
+  // Always present (plan-mode unit composed): the {active, pending, latestCallId} view.
   values['plan'] = planViewOf(log)
   // Always present (GoalService unit composed): null before create / after clear.
   values['goal'] = backscanGoal(log)
@@ -1662,7 +1697,7 @@ function projectionChangesOf(log: readonly SessionEvent[], event: SessionEvent):
   if (type === 'permission/preset' || type === 'sandbox/mode' || type === 'approval/policy') return { permissions: permissionSelectOf(log) }
   // The plan unit advances on its two folded event kinds when the command
   // lifecycle contains the input that represents a plan selection.
-  if (type === 'plan/mode' || (event.type === 'command/run'
+  if (type === 'plan/mode' || submittedPlanCallId(event) !== undefined || (event.type === 'command/run'
     && event.data.name === 'plan' && typeof event.data.args === 'string')) {
     return { plan: planViewOf(log) }
   }

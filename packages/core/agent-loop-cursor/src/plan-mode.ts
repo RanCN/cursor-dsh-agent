@@ -13,6 +13,7 @@ import { createUserMessage, type ToolCallId, type UserMessage } from '@deepseek-
 import type {} from '@deepseek-ai/dsh-plan-mode'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import {
+  askPlanReview,
   UserQuestionError,
   type AskUserQuestionAnswer,
   type AskUserQuestionItem,
@@ -125,7 +126,7 @@ export async function runPlanReview(options: RunPlanReviewOptions): Promise<Plan
   }
   let answer: AskUserQuestionAnswer
   try {
-    answer = await interaction.ask({
+    answer = await askPlanReview(agent.session, signal, fused => interaction.ask({
       questions: [{
         id: REVIEW_ID,
         header: 'Plan review',
@@ -142,8 +143,8 @@ export async function runPlanReview(options: RunPlanReviewOptions): Promise<Plan
         },
       }],
       agent,
-      signal,
-    })
+      signal: fused,
+    }))
   } catch (error: unknown) {
     if (error instanceof UserQuestionError) {
       if (error.code === 'ASK_CANCELLED') return { kind: 'dismissed' }
@@ -172,11 +173,11 @@ export interface PlanModeCustomToolsOptions {
   /** Resume the SDK stall watchdog after human interaction settles. */
   readonly onInteractiveWaitEnd: () => void
   /** Invoked when the user approves the plan inside `exit_plan_mode`. */
-  readonly onApproved: (plan: string) => void
+  readonly onApproved: (plan: string, callId?: ToolCallId) => void
   /** Invoked when the user dismisses the review card to reply in their own words. */
-  readonly onDismissed: () => void
+  readonly onDismissed: (callId?: ToolCallId) => void
   /** Invoked when the user asks to keep planning and revise the plan. */
-  readonly onRevise: (feedback: string) => void
+  readonly onRevise: (feedback: string, callId?: ToolCallId) => void
 }
 
 function isJsonRecord(value: CursorJsonValue | undefined): value is Record<string, CursorJsonValue> {
@@ -278,18 +279,19 @@ export function buildPlanModeCustomTools(options: PlanModeCustomToolsOptions): C
           }
         }
         const plan = rawPlan.trim()
+        const callId = resolveLoggedCallId(sdkContext.toolCallId)
         onInteractiveWaitStart()
         try {
           const outcome = await runPlanReview({
             ctx,
             agent,
             plan,
-            callId: resolveLoggedCallId(sdkContext.toolCallId),
+            callId,
             signal: fuseSignal(sdkContext.signal),
           })
           switch (outcome.kind) {
             case 'approved':
-              onApproved(plan)
+              onApproved(plan, callId)
               return {
                 content: [{
                   type: 'text',
@@ -297,7 +299,7 @@ export function buildPlanModeCustomTools(options: PlanModeCustomToolsOptions): C
                 }],
               }
             case 'dismissed':
-              onDismissed()
+              onDismissed(callId)
               return {
                 content: [{
                   type: 'text',
@@ -305,7 +307,7 @@ export function buildPlanModeCustomTools(options: PlanModeCustomToolsOptions): C
                 }],
               }
             case 'revise':
-              onRevise(outcome.feedback)
+              onRevise(outcome.feedback, callId)
               return {
                 content: [{
                   type: 'text',
