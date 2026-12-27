@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Comagic agent loop",
+    "description": "Runs DSH sessions through the local Comagic CLI instead of a local model provider."
+  }
+}

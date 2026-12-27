@@ -29,6 +29,8 @@ This group maps the installable patch layers used by `dsh --profile`. Each packa
 | [`sdk-app`](sdk-app/README.md) | SDK JSON-RPC stdio application over base | mounts the SDK server |
 | [`sdk-preset`](sdk-preset/README.md) | The Web app's agent presets over the SDK application | — (patch only) |
 | [`sdk-minimal`](sdk-minimal/README.md) | Standalone minimal SDK application without base or Web | — (complete patch tree) |
+| [`comagic-base`](comagic-base/README.md) | Comagic-first overlay: the Comagic CLI loop replaces the default loop and DeepSeek provider rows | `comagicAgentLoop` |
+| [`comagic-web`](comagic-web/README.md) | Web overlay for Comagic: hides DeepSeek account and import rows, installs the `comagic` preset | — (patch only) |
 | [`cursor-base`](cursor-base/README.md) | Cursor-first overlay: the Cursor SDK loop replaces the default loop and DeepSeek provider rows | `cursorAgentLoop` |
 | [`cursor-web`](cursor-web/README.md) | Web overlay for Cursor: hides DeepSeek account and import rows, installs the `cursor` preset | — (patch only) |
 

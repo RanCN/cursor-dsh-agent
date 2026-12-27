@@ -1,0 +1,101 @@
+# Comagic-first base overlay, applied after @deepseek-ai/dsh-base and the mode
+# bundle. Every row below is addressed by an id that dsh-base (or the Web
+# bundle) already declares; a replacement row is inserted, never renamed in
+# place.
+#
+# Disable the default agent loop and every row that needs a DeepSeek API key,
+# a DeepSeek account, or a raw ctx.llm.stream() call.
+
+- id: agent-loop
+  disabled: true
+
+- id: cli-account
+  disabled: true
+
+- id: deepseek-account
+  disabled: true
+
+- id: deepseek-auth
+  disabled: true
+
+- id: deepseek-llm-api-extensions
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true
+
+- id: llm-pi-ai
+  disabled: true
+
+- id: llm-retry
+  disabled: true
+
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+- id: session-log-deepseek
+  disabled: true
+
+- id: session-telemetry-otel
+  disabled: true
+
+- id: session-title-llm
+  disabled: true
+
+- id: compaction-basic
+  disabled: true
+
+- id: command-compact
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-deepseek-api
+  disabled: true
+
+# The agent-default-model config is replaced whole, not merged.
+- id: agent-default-model
+  config:
+    provider: comagic-cli
+    model: comagic-gateway/deepseek-v4p1-flash
+
+- insert:
+    # The virtual provider route. Queries `comagic models` when the CLI is
+    # available and falls back to the static models below otherwise.
+    - id: llm-comagic-catalog
+      name: '@deepseek-ai/dsh-agent-loop-comagic/model-catalog'
+      config:
+        provider: comagic-cli
+        displayName: Comagic CLI
+        command: comagic
+        dynamicDiscovery: true
+        discoveryCacheTtlMs: 300000
+        models:
+          - id: comagic-gateway/deepseek-v4p1-flash
+            name: DeepSeek V4.1 Flash
+            description: Routed through the local Comagic CLI
+            contextWindow: 700000
+          - id: comagic-gateway/glm-5p3-reasoner
+            name: GLM 5.3 Reasoner
+            description: Routed through the local Comagic CLI
+            contextWindow: 200000
+          - id: comagic-gateway/kimi-k3p1-pro
+            name: Kimi K3.1 Pro
+            description: Routed through the local Comagic CLI
+            contextWindow: 200000
+
+    - id: agent-loop-comagic
+      name: '@deepseek-ai/dsh-agent-loop-comagic'
+      config:
+        provider: comagic-cli
+        command: comagic
+        defaultModel: comagic-gateway/deepseek-v4p1-flash
+        defaultAgent: build
+        autoApprove: true
+        stallTimeoutMs: 600000
+        disposeGraceMs: 3000
+        bootstrapHistoryMaxChars: 8000

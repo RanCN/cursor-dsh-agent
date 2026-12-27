@@ -70,6 +70,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   hmr: 'boot.md',
   mcpResources: 'mcp.md',
   agentLoop: 'core.md',
+  comagicAgentLoop: 'core.md',
   cursorAgentLoop: 'core.md',
   cursorAuth: 'credentials.md',
   cursorSdkLogin: 'credentials.md',
@@ -268,6 +269,8 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   forgeChanges: 'client-side changes view face for other plugins — docs/subsystems/forge.md#extension-api owns the API',
   documentPreviews: 'client-side document renderer registry — docs/subsystems/sidebar-right.md owns the API',
   frameForwarding: 'Desktop frame channel service — packages/shared-texture/frame-forwarding/README.md owns the API',
+  comagicCliBackend: 'replaceable Comagic CLI backend for tests — packages/core/agent-loop-comagic/README.md owns the API',
+  comagicModelDiscovery: 'replaceable Comagic model discovery for tests — packages/core/agent-loop-comagic/README.md owns the API',
   cursorSdkBackend: 'replaceable Cursor SDK backend for tests — packages/core/agent-loop-cursor/README.md owns the API',
   cursorModelParamResolver: 'Cursor model-parameter resolver — packages/core/agent-loop-cursor/README.md owns the API',
 }

@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/bundle/comagic-base/README.md
+/:
+  en: ee13c1322f475c3a
+  zh: eb4935d2f8274496
+/deepseek-ai-dsh-comagic-base:
+  en: 3f63d2cfbb28b9e7
+  zh: 9eeb246abe36fbc3
+/deepseek-ai-dsh-comagic-base/summary:
+  en: 4ab052598691c51f
+  zh: db41088b5b76b4a7
+/deepseek-ai-dsh-comagic-base/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: bda879a892f240f0
+/deepseek-ai-dsh-comagic-base/use-this-package:
+  en: a46cf59ba6f0cebc
+  zh: 816bb9f8f0609695
+/deepseek-ai-dsh-comagic-base/understand-the-implementation:
+  en: 659273c79b3674b4
+  zh: a92f39eeec67e694
+/deepseek-ai-dsh-comagic-base/further-exploration:
+  en: 445d065809556f4e
+  zh: f7ff56007efa5576
+/deepseek-ai-dsh-comagic-base/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-comagic-base/model-experience/agent-driver-replacement:
+  en: 174d8c9007465a07
+  zh: 012bc4bae53cb819
+/deepseek-ai-dsh-comagic-base/model-experience/agent-driver-replacement/what-the-model-sees:
+  en: 2dde2fb63e34cbd6
+  zh: 4ab12938c53569ef
+/deepseek-ai-dsh-comagic-base/model-experience/agent-driver-replacement/token-effect:
+  en: bc819d85d7c58e5b
+  zh: cff7a9256090cdfb
+/deepseek-ai-dsh-comagic-base/model-experience/agent-driver-replacement/kv-cache-effect:
+  en: 2c24b481c71da03d
+  zh: 8c1f3536b4a00799
+/deepseek-ai-dsh-comagic-base/known-limitations-and-deferred-work:
+  en: 96fdbd1fc54b3823
+  zh: 24e8509be04b8917
+/deepseek-ai-dsh-comagic-base/known-limitations-and-deferred-work/dev-note:
+  en: 41555d6cd3d1334c
+  zh: 6a8555b9a3c78796

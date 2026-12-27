@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/bundle/comagic-web/README.md
+/:
+  en: 579315ec5dfcdfa5
+  zh: 0d7c83271f876de0
+/deepseek-ai-dsh-comagic-web:
+  en: d4eb45c2c57e5c0e
+  zh: 7ba7eb54795008d0
+/deepseek-ai-dsh-comagic-web/summary:
+  en: 67d1c82f5653ef9b
+  zh: 198a4eb5cf2ce3bb
+/deepseek-ai-dsh-comagic-web/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: bda879a892f240f0
+/deepseek-ai-dsh-comagic-web/use-this-package:
+  en: 53305df78cbf531c
+  zh: c91a571805982064
+/deepseek-ai-dsh-comagic-web/understand-the-implementation:
+  en: 540c26fe15cf9f5c
+  zh: 3ce9696b1e259f42
+/deepseek-ai-dsh-comagic-web/further-exploration:
+  en: 9e23ce70d532cd78
+  zh: 70aa7841d5d502f7
+/deepseek-ai-dsh-comagic-web/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-comagic-web/model-experience/comagic-preset:
+  en: 0279dbf16d058544
+  zh: 0279dbf16d058544
+/deepseek-ai-dsh-comagic-web/model-experience/comagic-preset/what-the-model-sees:
+  en: 9612b96af35beee2
+  zh: 401c69bec7c34fca
+/deepseek-ai-dsh-comagic-web/model-experience/comagic-preset/token-effect:
+  en: 8c67eb565e43ad14
+  zh: 4b3c93d839cb448b
+/deepseek-ai-dsh-comagic-web/model-experience/comagic-preset/kv-cache-effect:
+  en: ccf6087bbdf583f7
+  zh: a7993887b78c88bf
+/deepseek-ai-dsh-comagic-web/known-limitations-and-deferred-work:
+  en: cb3082612cd09cd9
+  zh: 3e79bdd79a905e6f
+/deepseek-ai-dsh-comagic-web/known-limitations-and-deferred-work/dev-note:
+  en: f18f65358a4f3980
+  zh: 134f70e18ebb89db

@@ -139,6 +139,41 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-loop -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-loop-comagic -->
+<a id="deepseek-aidsh-agent-loop-comagic"></a>
+
+## `@deepseek-ai/dsh-agent-loop-comagic`
+
+- `inject`: `agents` · `sessions` · `sessionProjections` · `sessionData`
+- `source`: [`packages/core/agent-loop-comagic/src/config.ts`](../packages/core/agent-loop-comagic/src/config.ts)
+
+```ts config-catalog
+/** Loop configuration; every deployment-varying choice is a Config field. */
+export interface Config {
+  /** Provider route the virtual catalog and this loop share. */
+  provider: string
+  /** Comagic executable name or absolute path. */
+  command: string
+  /** Model id used when no Session selection exists. */
+  defaultModel: string
+  /** Primary Comagic agent used for ordinary turns. */
+  defaultAgent: string
+  /** Working directory override; otherwise the Session header `cwd`. */
+  defaultCwd?: string
+  /** Whether `comagic run` receives `--auto`. */
+  autoApprove: boolean
+  /** Atomic JSON fallback for the session binding when no storage domain is mounted. */
+  bindingFallbackPath?: string
+  /** No-event watchdog for one run; `0` disables the extra client-side bound. */
+  stallTimeoutMs: number
+  /** POSIX grace after abort before the subprocess seam escalates termination. */
+  disposeGraceMs: number
+  /** Bound on the history prefix replayed into a recreated Comagic session. */
+  bootstrapHistoryMaxChars: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-loop-comagic -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-loop-cursor -->
 <a id="deepseek-aidsh-agent-loop-cursor"></a>
 
@@ -6926,6 +6961,8 @@ export interface Config {
 | `@deepseek-ai/dsh-client-test-runtime` | — | [`packages/test-support/client-runtime/src/index.ts`](../packages/test-support/client-runtime/src/index.ts) |
 | `@deepseek-ai/dsh-client-web` | — | [`packages/client/web/src/index.ts`](../packages/client/web/src/index.ts) |
 | `@deepseek-ai/dsh-cmdline` | — | [`packages/boot/cmdline/src/index.ts`](../packages/boot/cmdline/src/index.ts) |
+| `@deepseek-ai/dsh-comagic-base` | — | [`packages/bundle/comagic-base/src/index.ts`](../packages/bundle/comagic-base/src/index.ts) |
+| `@deepseek-ai/dsh-comagic-web` | — | [`packages/bundle/comagic-web/src/index.ts`](../packages/bundle/comagic-web/src/index.ts) |
 | `@deepseek-ai/dsh-cursor-base` | — | [`packages/bundle/cursor-base/src/index.ts`](../packages/bundle/cursor-base/src/index.ts) |
 | `@deepseek-ai/dsh-cursor-web` | — | [`packages/bundle/cursor-web/src/index.ts`](../packages/bundle/cursor-web/src/index.ts) |
 | `@deepseek-ai/dsh-deque` | — | [`packages/util/deque/src/index.ts`](../packages/util/deque/src/index.ts) |

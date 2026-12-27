@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Comagic agent loop",
+    "description": "通过本机 Comagic CLI 驱动 DSH 会话，而不是本地模型 provider。"
+  }
+}

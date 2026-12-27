@@ -664,6 +664,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'comagicAgentLoop',
+    summary: 'Concrete Comagic driver service that registers its creation factory on `ctx.agents`.',
+    description: 'Concrete Comagic driver service that registers its creation factory on `ctx.agents`.',
+    methods: [
+      {
+        signature: 'readonly config: ResolvedComagicConfig',
+        description: 'Resolved configuration owned by the Comagic driver service.',
+        parameters: [],
+      },
+      {
+        signature: 'async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, \'cwd\'> = {}): Promise<Agent>',
+        description: 'Create an agent and session under one caller-supplied identity, owned by the accessing fiber. Delegates to `ctx.agents.create()`. When a persistence backend is mounted, the session\'s durable identity and any seed are stored before publication.',
+        parameters: [{ name: 'id', description: 'shared agent/session identity.' }, { name: 'options', description: 'concrete loop options.' }, { name: 'meta', description: 'optional fresh-session workspace metadata.' }],
+        returns: 'the published running agent.',
+      },
+    ],
+  },
+  {
     key: 'commands',
     summary: 'Human-command registry.',
     description: 'Human-command registry. Plain-context definitions are global; definitions registered through a command-injected child of an agent context shadow globals for that agent.',
@@ -11723,6 +11741,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ResolvedAlwaysRetryPolicy',
     declaration: 'export interface ResolvedAlwaysRetryPolicy extends ResolvedRetryBackoff {\n    readonly mode: \'always\';\n}',
+  },
+  {
+    name: 'ResolvedComagicConfig',
+    declaration: 'export interface ResolvedComagicConfig extends Omit<Config, \'defaultCwd\' | \'bindingFallbackPath\'> {\n    defaultCwd: string | undefined;\n    bindingFallbackPath: string | undefined;\n}',
   },
   {
     name: 'ResolvedConfig',

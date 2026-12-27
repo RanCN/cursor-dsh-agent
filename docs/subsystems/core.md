@@ -818,6 +818,30 @@ Types: [Session](session.md) · [SessionData](session.md)
 
 Source: [`packages/core/agent/src/index.ts`](../../packages/core/agent/src/index.ts)
 
+<a id="ctxcomagicagentloop--comagicagentloop"></a>
+
+### `ctx.comagicAgentLoop` — `ComagicAgentLoop`
+
+Concrete Comagic driver service that registers its creation factory on `ctx.agents`.
+
+```ts cordis-catalog
+/**
+ * Create an agent and session under one caller-supplied identity, owned by
+ * the accessing fiber. Delegates to `ctx.agents.create()`. When a persistence
+ * backend is mounted, the session's durable identity and any seed are stored
+ * before publication.
+ * @param id - shared agent/session identity.
+ * @param options - concrete loop options.
+ * @param meta - optional fresh-session workspace metadata.
+ * @returns the published running agent.
+ */
+async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, 'cwd'> = {}): Promise<Agent>
+```
+
+Types: [SessionHeader](persistence.md)
+
+Source: [`packages/core/agent-loop-comagic/src/index.ts`](../../packages/core/agent-loop-comagic/src/index.ts)
+
 <a id="ctxcursoragentloop--cursoragentloop"></a>
 
 ### `ctx.cursorAgentLoop` — `CursorAgentLoop`

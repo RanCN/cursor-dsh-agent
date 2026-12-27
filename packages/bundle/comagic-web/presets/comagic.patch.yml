@@ -1,0 +1,20 @@
+# Agent preset comagic: Comagic owns the system prompt, tools, approvals, and
+# context management for its runs, so this preset mounts no DSH tool or
+# compaction row. Local skill discovery (`@deepseek-ai/dsh-skill-filesystem`)
+# is mounted here without `@deepseek-ai/dsh-tool-skill` so Web `/` skill
+# completion and preview surface project and user skills without injecting a
+# duplicate DSH skill catalog into Comagic prompts.
+- insert:
+    - id: preset-comagic
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: comagic
+        order: 0
+        plugins:
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              projectSkillDirs:
+                - .claude/skills
+              customSkillDirs:
+                - ~/.claude/skills

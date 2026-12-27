@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Comagic agent loop",
+    "description": "ローカルのモデルプロバイダーの代わりにローカルの Comagic CLI で DSH セッションを実行します。"
+  }
+}

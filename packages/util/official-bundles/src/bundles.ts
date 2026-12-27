@@ -25,6 +25,14 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
   'cursor-headless': {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless', '@deepseek-ai/dsh-cursor-base'],
   },
+  'comagic-web': {
+    bundles: [
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-comagic-base',
+      '@deepseek-ai/dsh-comagic-web',
+    ],
+  },
   headless: {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'],
   },

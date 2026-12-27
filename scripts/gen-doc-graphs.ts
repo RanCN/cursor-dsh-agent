@@ -899,6 +899,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'The one concrete loop plugin; extension packages depend on dsh-agent events and services, not on this package.',
   },
   {
+    key: 'comagicAgentLoop',
+    pkg: 'agent-loop-comagic',
+    title: 'Comagic CLI loop driver',
+    mode: 'bundle',
+    consumers: ['comagic-base'],
+    note: 'Comagic composition loop plugin; it registers the Agent factory and drives sessions through the local Comagic CLI.',
+  },
+  {
     key: 'cursorAgentLoop',
     pkg: 'agent-loop-cursor',
     title: 'Cursor SDK loop driver',
