@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex quota panel",
+    "description": "Displays the Codex rate-limit gauge ring in the sidebar footer and a floating quota and daily usage card."
+  }
+}

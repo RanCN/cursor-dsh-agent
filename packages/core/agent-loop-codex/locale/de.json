@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex-Agent-Schleife",
+    "description": "Führt DSH-Sitzungen über einen dauerhaften lokalen Codex-App-Server-Prozess statt über einen lokalen Modellanbieter aus."
+  }
+}

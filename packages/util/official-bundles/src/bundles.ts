@@ -33,6 +33,22 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
       '@deepseek-ai/dsh-comagic-web',
     ],
   },
+  'codex-web': {
+    bundles: [
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-codex-base',
+      '@deepseek-ai/dsh-codex-web',
+    ],
+  },
+  'codex2-web': {
+    bundles: [
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-codex-base',
+      '@deepseek-ai/dsh-codex2-web',
+    ],
+  },
   headless: {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'],
   },

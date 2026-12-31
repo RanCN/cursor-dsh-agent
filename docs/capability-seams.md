@@ -279,6 +279,9 @@ flowchart LR
   svc_agentLoop["ctx.agentLoop<br/>Concrete loop driver"]
   pkg_base["base"]
   pkg_sdk_minimal["sdk-minimal"]
+  pkg_agent_loop_codex["agent-loop-codex"]
+  svc_codexAgentLoop["ctx.codexAgentLoop<br/>Codex app-server loop driver"]
+  pkg_codex_base["codex-base"]
   pkg_agent_loop_comagic["agent-loop-comagic"]
   svc_comagicAgentLoop["ctx.comagicAgentLoop<br/>Comagic CLI loop driver"]
   pkg_comagic_base["comagic-base"]
@@ -404,6 +407,7 @@ flowchart LR
   pkg_agent --> svc_agents
   pkg_agent_default_model --> svc_agentDefaultModel
   pkg_agent_loop --> svc_agentLoop
+  pkg_agent_loop_codex --> svc_codexAgentLoop
   pkg_agent_loop_comagic --> svc_comagicAgentLoop
   pkg_agent_loop_cursor --> svc_cursorAgentLoop
   pkg_agent_loop_cursor --> svc_cursorAuth
@@ -633,6 +637,7 @@ flowchart LR
   svc_browserUse --> pkg_experimental_browser_use_playwright_mcp
   svc_browserUse --> pkg_experimental_browser_use_stagehand_native
   svc_clientModules --> pkg_client_hmr
+  svc_codexAgentLoop --> pkg_codex_base
   svc_comagicAgentLoop --> pkg_comagic_base
   svc_compaction --> pkg_compaction_basic
   svc_computerUse --> pkg_experimental_computer_use_cua_driver_mcp
@@ -929,6 +934,7 @@ flowchart LR
 | `ctx.agents` | `core` | [`agent`](../packages/core/agent) | - | [`agent-loop`](../packages/core/agent-loop), [`acp`](../packages/acp/acp), [`subagent`](../packages/subagent/subagent) | - | Owns live Agent handles, the create/resume factory seam, and process-local initiator propagation. |
 | `ctx.agentDefaultModel` | `core` | [`agent-default-model`](../packages/core/agent-default-model) | - | [`api-session-controller`](../packages/api/session-controller), [`headless`](../packages/bundle/headless) | - | Reads the default ModelSelection from volatile Config and saves selections through the profile editor. |
 | `ctx.agentLoop` | `bundle` | [`agent-loop`](../packages/core/agent-loop) | - | [`base`](../packages/bundle/base), [`sdk-minimal`](../packages/bundle/sdk-minimal) | - | The one concrete loop plugin; extension packages depend on dsh-agent events and services, not on this package. |
+| `ctx.codexAgentLoop` | `bundle` | [`agent-loop-codex`](../packages/core/agent-loop-codex) | - | [`codex-base`](../packages/bundle/codex-base) | - | Codex composition loop plugin; it registers the Agent factory and drives sessions through a long-lived Codex app-server. |
 | `ctx.comagicAgentLoop` | `bundle` | [`agent-loop-comagic`](../packages/core/agent-loop-comagic) | - | [`comagic-base`](../packages/bundle/comagic-base) | - | Comagic composition loop plugin; it registers the Agent factory and drives sessions through the local Comagic CLI. |
 | `ctx.cursorAgentLoop` | `bundle` | [`agent-loop-cursor`](../packages/core/agent-loop-cursor) | - | [`cursor-base`](../packages/bundle/cursor-base) | - | Cursor composition loop plugin; it registers the Agent factory and drives sessions through the Cursor SDK. |
 | `ctx.cursorAuth` | `service` | [`agent-loop-cursor`](../packages/core/agent-loop-cursor) | - | [`client-ui-settings-cursor`](../packages/client/ui-settings-cursor) | - | Owns Cursor SDK login, status, cancel, and local logout; the minted key stays on the Host. |

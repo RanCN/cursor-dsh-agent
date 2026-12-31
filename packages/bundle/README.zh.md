@@ -29,6 +29,9 @@ kind: "package-group"
 | [`sdk-app`](sdk-app/README.zh.md) | 基于 base 的 SDK JSON-RPC stdio 应用 | 挂载 SDK 服务器 |
 | [`sdk-preset`](sdk-preset/README.zh.md) | 在 SDK 应用之上挂载 Web 应用的 agent preset | —（仅 patch） |
 | [`sdk-minimal`](sdk-minimal/README.zh.md) | 不使用 base 或 Web 的独立极简 SDK 应用 | —（完整 patch 树） |
+| [`codex-base`](codex-base/README.zh.md) | Codex 优先覆盖层：用 Codex app-server 驱动器替代默认驱动器并移除 DeepSeek provider 行 | `codexAgentLoop` |
+| [`codex-web`](codex-web/README.zh.md) | Codex 的 Web 覆盖层：隐藏 DeepSeek 账号与导入行，安装 `codex` preset | —（仅 patch） |
+| [`codex2-web`](codex2-web/README.zh.md) | 按轮 `codex exec --json` 的 Web 覆盖层：无常驻 `app-server` 进程，安装 `codex2` preset | —（仅 patch） |
 | [`comagic-base`](comagic-base/README.zh.md) | Comagic 优先覆盖层：用 Comagic CLI 驱动器替代默认驱动器并移除 DeepSeek provider 行 | `comagicAgentLoop` |
 | [`comagic-web`](comagic-web/README.zh.md) | Comagic 的 Web 覆盖层：隐藏 DeepSeek 账号与导入行，安装 `comagic` preset | —（仅 patch） |
 | [`cursor-base`](cursor-base/README.zh.md) | Cursor 优先覆盖层：用 Cursor SDK 驱动器替代默认驱动器并移除 DeepSeek provider 行 | `cursorAgentLoop` |

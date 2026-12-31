@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Boucle d'agent Codex",
+    "description": "Exécute les sessions DSH via un processus local persistant Codex app-server au lieu d'un fournisseur de modèle local."
+  }
+}

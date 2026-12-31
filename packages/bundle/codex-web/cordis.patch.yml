@@ -1,0 +1,48 @@
+# Codex-first Web overlay, applied after @deepseek-ai/dsh-web-app and
+# @deepseek-ai/dsh-codex-base. Only rows declared by the Web bundle appear
+# here.
+
+- id: ui-settings-account
+  disabled: true
+
+- id: ui-account-notifications
+  disabled: true
+
+- id: ui-settings-agent-loop
+  disabled: true
+
+- id: deepseek-chat-import
+  disabled: true
+
+# Disable DSH-native presets that mount raw-LLM compaction or redundant local tools.
+- id: preset-standard
+  disabled: true
+
+- id: preset-chat
+  disabled: true
+
+- id: preset-ptc
+  disabled: true
+
+- id: preset-minimal
+  disabled: true
+
+- id: preset-cordis
+  disabled: true
+
+# The Web editor and the Plugins page still own this row; only its default
+# changes, and `codex` is declared by presets/codex.patch.yml.
+- id: agent-preset-registry
+  disabled: false
+  config:
+    default: codex
+
+- insert:
+    # Sidebar footer Codex quota gauge ring and floating usage popover card.
+    - id: ui-codex-quota
+      name: '@deepseek-ai/dsh-client-ui-codex-quota'
+    # Dedicated Network proxy section in Settings, probing OpenAI's API endpoint.
+    - id: network-proxy
+      name: '@deepseek-ai/dsh-client-ui-settings-network-proxy'
+      config:
+        probeUrl: https://api.openai.com

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Loop de agente Codex",
+    "description": "Executa sessões do DSH por meio de um processo local persistente do Codex app-server em vez de um provedor local."
+  }
+}

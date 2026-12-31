@@ -1,0 +1,119 @@
+# Codex-first base overlay, applied after @deepseek-ai/dsh-base and the mode
+# bundle. Every row below is addressed by an id that dsh-base (or the Web
+# bundle) already declares; a replacement row is inserted, never renamed in
+# place.
+#
+# Disable the default agent loop and every row that needs a DeepSeek API key,
+# a DeepSeek account, or a raw ctx.llm.stream() call.
+
+- id: agent-loop
+  disabled: true
+
+- id: cli-account
+  disabled: true
+
+- id: deepseek-account
+  disabled: true
+
+- id: deepseek-auth
+  disabled: true
+
+- id: deepseek-llm-api-extensions
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true
+
+- id: llm-pi-ai
+  disabled: true
+
+- id: llm-retry
+  disabled: true
+
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+- id: session-log-deepseek
+  disabled: true
+
+- id: session-telemetry-otel
+  disabled: true
+
+- id: session-title-llm
+  disabled: true
+
+- id: compaction-basic
+  disabled: true
+
+- id: command-compact
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-deepseek-api
+  disabled: true
+
+# The agent-default-model config is replaced whole, not merged.
+- id: agent-default-model
+  config:
+    provider: codex-app-server
+    model: gpt-6.3-astra
+
+- insert:
+    # The virtual provider route. Queries Codex app-server `model/list` when
+    # available and falls back to the static models below otherwise.
+    - id: llm-codex-catalog
+      name: '@deepseek-ai/dsh-agent-loop-codex/model-catalog'
+      config:
+        provider: codex-app-server
+        displayName: Codex App Server
+        command: codex
+        dynamicDiscovery: true
+        discoveryCacheTtlMs: 300000
+        models:
+          - id: gpt-6.3-astra
+            name: GPT-6.3 Astra
+            description: Routed through the local Codex app-server
+            contextWindow: 200000
+            defaultReasoningEffort: high
+            reasoningEfforts:
+              - id: low
+                name: Low
+              - id: medium
+                name: Medium
+              - id: high
+                name: High
+              - id: xhigh
+                name: Extra High
+              - id: ultra
+                name: Ultra
+
+    - id: agent-loop-codex
+      name: '@deepseek-ai/dsh-agent-loop-codex'
+      config:
+        provider: codex-app-server
+        command: codex
+        defaultModel: gpt-6.3-astra
+        defaultReasoningEffort: high
+        reasoningSummary: auto
+        permissionMode: approve-for-me
+        sandbox: workspace-write
+        enableTurnSteer: true
+        stallTimeoutMs: 600000
+        disposeGraceMs: 3000
+        bootstrapHistoryMaxChars: 8000
+        recovery:
+          maxTransientRetries: 1
+          maxCompactRecoveries: 1
+          retryBaseDelayMs: 1500
+        promptImageTarget:
+          maxDimension: 1024
+          maxBytes: 256000
+          targetBytes: 150000
+
+    - id: codex-quota
+      name: '@deepseek-ai/dsh-agent-loop-codex/quota'

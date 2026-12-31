@@ -9,6 +9,7 @@ import commandsRemote from '@deepseek-ai/dsh-commands/remote'
 import agentTeamsRemote from '@deepseek-ai/dsh-agent-team/remote'
 export type {} from '@deepseek-ai/dsh-agent-team/remote'
 import accountRemote from '@deepseek-ai/dsh-deepseek-account/remote'
+import codexRemote from '@deepseek-ai/dsh-agent-loop-codex/remote'
 import cursorRemote from '@deepseek-ai/dsh-agent-loop-cursor/remote'
 import settingsControllerRemote from '@deepseek-ai/dsh-api-settings-controller/remote'
 import officeKitRemote from '@deepseek-ai/dsh-office-kit/remote'
@@ -71,6 +72,11 @@ export type {} from '@deepseek-ai/dsh-commands/remote'
 export type {} from '@deepseek-ai/dsh-web/remote'
 export type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 export type {} from '@deepseek-ai/dsh-deepseek-account/remote'
+export type {} from '@deepseek-ai/dsh-agent-loop-codex/remote'
+export type {
+  CodexAccountInfo, CodexCreditsInfo, CodexDailyUsageBucket, CodexQuotaSnapshot,
+  CodexRateLimitBucket, CodexRateLimitWindow, CodexUsageSummary,
+} from '@deepseek-ai/dsh-agent-loop-codex/quota-types'
 export type {} from '@deepseek-ai/dsh-agent-loop-cursor/remote'
 export type { CursorAuthStatus, CursorLoginEvent } from '@deepseek-ai/dsh-agent-loop-cursor/auth-types'
 export type {} from '@deepseek-ai/dsh-goal/remote'
@@ -211,7 +217,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   try {
     for (const contribution of [
       productAnalyticsRemote, agentPresetsRemote, commandsRemote, agentTeamsRemote, settingsControllerRemote, accountRemote,
-      cursorRemote,
+      codexRemote, cursorRemote,
       goalsRemote, llmRemote, dynamicRemote, scheduleRemote,
       pluginInventoryRemote, pluginManagerRemote, mcpManagerRemote, pluginMarketRemote, pluginRegistryProbeRemote,
       connectorAccountsRemote,

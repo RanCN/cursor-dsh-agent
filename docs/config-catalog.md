@@ -137,6 +137,98 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-loop -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-loop-codex -->
+<a id="deepseek-aidsh-agent-loop-codex"></a>
+
+## `@deepseek-ai/dsh-agent-loop-codex`
+
+- `inject`: `agents` · `sessions` · `sessionProjections` · `sessionData`
+- `source`: [`packages/core/agent-loop-codex/src/config.ts`](../packages/core/agent-loop-codex/src/config.ts)
+
+```ts config-catalog
+/** Loop configuration; every deployment-varying choice is a Config field. */
+export interface Config {
+  /** Provider route shared with the virtual Codex model catalog. */
+  provider: string
+  /** Subprocess transport: long-lived `app-server` or per-turn `exec --json`. */
+  transport: CodexTransportMode
+  /** Codex executable name or absolute path. */
+  command: string
+  /** Extra CLI flags placed before `app-server --stdio` (e.g. `-c key=value`). */
+  extraArgs: string[]
+  /** Model id used when no Session selection exists. */
+  defaultModel: string
+  /** Default reasoning effort passed when the Session has not chosen one. */
+  defaultReasoningEffort?: string
+  /** Reasoning summary mode passed to `turn/start.summary`. */
+  reasoningSummary: CodexReasoningSummary
+  /** Permission and approval routing policy for Codex threads and turns. */
+  permissionMode: CodexPermissionMode
+  /** Sandbox mode used when `permissionMode` is `on-request` or `never`. */
+  sandbox: CodexSandboxMode
+  /** Optional default service tier passed to Codex. */
+  serviceTier?: string
+  /** Working directory override; otherwise the Session header `cwd`. */
+  defaultCwd?: string
+  /** Whether queued input arriving mid-turn is injected through `turn/steer`. */
+  enableTurnSteer: boolean
+  /** Atomic JSON fallback for session bindings when no storage domain is mounted. */
+  bindingFallbackPath?: string
+  /** No-event watchdog for one turn; `0` disables the extra client-side bound. */
+  stallTimeoutMs: number
+  /** POSIX grace before subprocess termination escalates on dispose. */
+  disposeGraceMs: number
+  /** Bound on the history prefix replayed into a recreated Codex thread. */
+  bootstrapHistoryMaxChars: number
+  /** In-turn transient retry and automatic `thread/compact` recovery settings. */
+  recovery?: CodexRecoveryConfig
+  /** Compression budget when projecting user-attached images into `localImage` files. */
+  promptImageTarget?: CodexPromptImageTargetConfig
+}
+
+/** Selectable Codex transport execution modes. */
+export type CodexTransportMode = 'app-server' | 'exec'
+
+/** Codex reasoning summary verbosity levels. */
+export type CodexReasoningSummary = 'auto' | 'concise' | 'detailed' | 'none'
+
+/** Selectable Codex permission and approval routing modes. */
+export type CodexPermissionMode =
+  | 'approve-for-me'
+  | 'on-request'
+  | 'never'
+  | 'dangerously-bypass-approvals-and-sandbox'
+
+/** Codex workspace sandbox policy modes. */
+export type CodexSandboxMode =
+  | 'read-only'
+  | 'workspace-write'
+  | 'danger-full-access'
+
+/** Recovery policy for failed Codex turns inside one DSH step. */
+export interface CodexRecoveryConfig {
+  /** Maximum bounded retries for transient server or transport errors. */
+  maxTransientRetries: number
+  /** Maximum in-place `thread/compact/start` recoveries for `contextWindowExceeded`. */
+  maxCompactRecoveries: number
+  /** Maximum bounded in-turn continuations after `codex exec` exits with `SIGKILL` on a bound thread. */
+  maxExecSigkillContinuations: number
+  /** Base exponential backoff delay in milliseconds before retrying a transient failure. */
+  retryBaseDelayMs: number
+}
+
+/** Target dimensions and byte budget when projecting user-attached images for `localImage`. */
+export interface CodexPromptImageTargetConfig {
+  /** Maximum long-edge dimension in pixels for prompt image attachments. */
+  maxDimension: number
+  /** Hard encoded byte limit per prompt image attachment. */
+  maxBytes: number
+  /** Preferred encoded byte target for the quality ladder. */
+  targetBytes: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-loop-codex -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-loop-comagic -->
 <a id="deepseek-aidsh-agent-loop-comagic"></a>
 
@@ -6791,6 +6883,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-attachment` | — | [`packages/client/ui-attachment/src/index.ts`](../packages/client/ui-attachment/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-brand-official` | — | [`packages/client/ui-brand-official/src/index.ts`](../packages/client/ui-brand-official/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-chat` | — | [`packages/client/ui-chat/src/index.ts`](../packages/client/ui-chat/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-codex-quota` | — | [`packages/client/ui-codex-quota/src/index.ts`](../packages/client/ui-codex-quota/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-commands` | — | [`packages/client/ui-commands/src/index.ts`](../packages/client/ui-commands/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-connector-account` | — | [`packages/client/ui-connector-account/src/index.ts`](../packages/client/ui-connector-account/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-connectors` | — | [`packages/experimental/client-ui-connectors/src/index.ts`](../packages/experimental/client-ui-connectors/src/index.ts) |
@@ -6959,6 +7052,9 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-client-test-runtime` | — | [`packages/test-support/client-runtime/src/index.ts`](../packages/test-support/client-runtime/src/index.ts) |
 | `@deepseek-ai/dsh-client-web` | — | [`packages/client/web/src/index.ts`](../packages/client/web/src/index.ts) |
 | `@deepseek-ai/dsh-cmdline` | — | [`packages/boot/cmdline/src/index.ts`](../packages/boot/cmdline/src/index.ts) |
+| `@deepseek-ai/dsh-codex-base` | — | [`packages/bundle/codex-base/src/index.ts`](../packages/bundle/codex-base/src/index.ts) |
+| `@deepseek-ai/dsh-codex-web` | — | [`packages/bundle/codex-web/src/index.ts`](../packages/bundle/codex-web/src/index.ts) |
+| `@deepseek-ai/dsh-codex2-web` | — | [`packages/bundle/codex2-web/src/index.ts`](../packages/bundle/codex2-web/src/index.ts) |
 | `@deepseek-ai/dsh-comagic-base` | — | [`packages/bundle/comagic-base/src/index.ts`](../packages/bundle/comagic-base/src/index.ts) |
 | `@deepseek-ai/dsh-comagic-web` | — | [`packages/bundle/comagic-web/src/index.ts`](../packages/bundle/comagic-web/src/index.ts) |
 | `@deepseek-ai/dsh-cursor-base` | — | [`packages/bundle/cursor-base/src/index.ts`](../packages/bundle/cursor-base/src/index.ts) |

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex agent loop",
+    "description": "Runs DSH sessions through a long-lived local Codex app-server process instead of a local model provider."
+  }
+}

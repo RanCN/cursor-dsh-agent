@@ -14,7 +14,7 @@
 - [`dsh`](#dsh)
 - [`dsh plugin`](#dsh-plugin)
 - [`dsh acp`](#dsh-acp)
-- [`dsh comagic-web`](#dsh-comagic-web)
+- [`dsh codex-web`](#dsh-codex-web)
 - [`dsh cua-mcp`](#dsh-cua-mcp)
 - [`dsh cursor-headless`](#dsh-cursor-headless)
 - [`dsh sdk`](#dsh-sdk)
@@ -101,10 +101,10 @@ Example:
 
 ```
 
-<a id="dsh-comagic-web"></a>
-## `dsh comagic-web`
+<a id="dsh-codex-web"></a>
+## `dsh codex-web`
 
-调用方式: `dsh comagic-web --help`, `dsh --profile comagic-web --help`, `dsh cursor-web --help`, `dsh --profile cursor-web --help`, `dsh web --help`, `dsh --profile web --help`
+调用方式: `dsh codex-web --help`, `dsh --profile codex-web --help`, `dsh comagic-web --help`, `dsh --profile comagic-web --help`, `dsh cursor-web --help`, `dsh --profile cursor-web --help`, `dsh web --help`, `dsh --profile web --help`
 
 ```text
 Usage: dsh --profile web [options]

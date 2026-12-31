@@ -1,0 +1,141 @@
+# Per-turn `codex exec --json` Web overlay, applied after `@deepseek-ai/dsh-web-app`
+# and `@deepseek-ai/dsh-codex-base`. Switches `agent-loop-codex` to short-lived
+# per-turn `codex exec --json` / `codex exec resume --json` subprocesses and
+# disables every row that would spawn a long-lived `codex app-server` daemon.
+
+- id: ui-settings-account
+  disabled: true
+
+- id: ui-account-notifications
+  disabled: true
+
+- id: ui-settings-agent-loop
+  disabled: true
+
+- id: deepseek-chat-import
+  disabled: true
+
+# Disable the quota remote so no long-lived `codex app-server` process is started.
+- id: codex-quota
+  disabled: true
+
+# Keep the virtual model catalog strictly static so `model/list` never spawns `app-server`.
+- id: llm-codex-catalog
+  config:
+    provider: codex-app-server
+    displayName: Codex Exec
+    command: codex
+    dynamicDiscovery: false
+    discoveryCacheTtlMs: 0
+    models:
+      - id: gpt-6.3-astra
+        name: GPT-6.3 Astra
+        description: Routed through per-turn local codex exec --json
+        contextWindow: 200000
+        defaultReasoningEffort: high
+        reasoningEfforts:
+          - id: low
+            name: Low
+          - id: medium
+            name: Medium
+          - id: high
+            name: High
+          - id: xhigh
+            name: Extra High
+          - id: ultra
+            name: Ultra
+      - id: gpt-5.4
+        name: GPT-5.4
+        description: General frontier model via codex exec
+        contextWindow: 200000
+        defaultReasoningEffort: high
+        reasoningEfforts:
+          - id: low
+            name: Low
+          - id: medium
+            name: Medium
+          - id: high
+            name: High
+          - id: xhigh
+            name: Extra High
+      - id: gpt-5.3-codex
+        name: GPT-5.3 Codex
+        description: Coding model via codex exec
+        contextWindow: 200000
+        defaultReasoningEffort: high
+        reasoningEfforts:
+          - id: low
+            name: Low
+          - id: medium
+            name: Medium
+          - id: high
+            name: High
+          - id: xhigh
+            name: Extra High
+      - id: gpt-5.3-codex-spark
+        name: GPT-5.3 Codex Spark
+        description: Fast coding model via codex exec
+        contextWindow: 128000
+        defaultReasoningEffort: medium
+        reasoningEfforts:
+          - id: low
+            name: Low
+          - id: medium
+            name: Medium
+          - id: high
+            name: High
+
+# Switch the Codex driver to per-turn `codex exec --json` with no idle daemon.
+- id: agent-loop-codex
+  config:
+    provider: codex-app-server
+    transport: exec
+    command: codex
+    defaultModel: gpt-6.3-astra
+    defaultReasoningEffort: high
+    reasoningSummary: auto
+    permissionMode: approve-for-me
+    sandbox: workspace-write
+    enableTurnSteer: false
+    stallTimeoutMs: 600000
+    disposeGraceMs: 3000
+    bootstrapHistoryMaxChars: 8000
+    recovery:
+      maxTransientRetries: 1
+      maxCompactRecoveries: 0
+      maxExecSigkillContinuations: 2
+      retryBaseDelayMs: 1500
+    promptImageTarget:
+      maxDimension: 1024
+      maxBytes: 256000
+      targetBytes: 150000
+
+# Disable DSH-native presets that mount raw-LLM compaction or redundant local tools.
+- id: preset-standard
+  disabled: true
+
+- id: preset-chat
+  disabled: true
+
+- id: preset-ptc
+  disabled: true
+
+- id: preset-minimal
+  disabled: true
+
+- id: preset-cordis
+  disabled: true
+
+# The Web editor and the Plugins page still own this row; only its default
+# changes, and `codex2` is declared by presets/codex2.patch.yml.
+- id: agent-preset-registry
+  disabled: false
+  config:
+    default: codex2
+
+- insert:
+    # Dedicated Network proxy section in Settings, probing OpenAI's API endpoint.
+    - id: network-proxy
+      name: '@deepseek-ai/dsh-client-ui-settings-network-proxy'
+      config:
+        probeUrl: https://api.openai.com

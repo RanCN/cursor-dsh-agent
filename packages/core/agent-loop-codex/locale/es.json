@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Bucle de agente Codex",
+    "description": "Ejecuta sesiones de DSH mediante un proceso persistente local de Codex app-server en lugar de un proveedor local."
+  }
+}

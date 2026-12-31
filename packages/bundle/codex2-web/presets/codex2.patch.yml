@@ -1,0 +1,24 @@
+# Agent preset codex2: per-turn `codex exec --json` owns the system prompt,
+# tools, sandbox, and context for its runs, so this preset mounts no DSH tool
+# or compaction row. Local skill discovery (`@deepseek-ai/dsh-skill-filesystem`)
+# is mounted without `@deepseek-ai/dsh-tool-skill` so Web `/` skill completion
+# and preview surface project and user skills without duplicating Codex's own
+# skill catalog.
+- insert:
+    - id: preset-codex2
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: codex2
+        order: 0
+        plugins:
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              projectSkillDirs:
+                - .codex/skills
+                - .agents/skills
+                - .claude/skills
+              customSkillDirs:
+                - ~/.codex/skills
+                - ~/.agents/skills
+                - ~/.claude/skills

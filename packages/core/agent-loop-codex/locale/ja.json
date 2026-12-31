@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex エージェントループ",
+    "description": "ローカルのモデルプロバイダーの代わりに常駐 Codex app-server プロセスで DSH セッションを実行します。"
+  }
+}

@@ -1,0 +1,39 @@
+# Agent preset codex: Codex owns the system prompt, tools, sandbox, approvals,
+# and context management for its runs, so this preset mounts no DSH tool or
+# compaction row. Local skill discovery (`@deepseek-ai/dsh-skill-filesystem`)
+# is mounted here without `@deepseek-ai/dsh-tool-skill` so Web `/` skill
+# completion and preview surface project and user skills without injecting a
+# duplicate DSH skill catalog into Codex prompts. Plan mode
+# (`@deepseek-ai/dsh-plan-mode`) is mounted here so Web UI surfaces (/plan
+# command, composer Plan chip, right-sidebar plan preview, and plan review
+# cards) stay active while `dsh-agent-loop-codex` bridges the logged
+# `plan/mode` state into Codex app-server's native collaboration mode.
+- insert:
+    - id: preset-codex
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: codex
+        order: 0
+        plugins:
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              projectSkillDirs:
+                - .codex/skills
+                - .agents/skills
+                - .claude/skills
+              customSkillDirs:
+                - ~/.codex/skills
+                - ~/.agents/skills
+                - ~/.claude/skills
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan or switches the session mode. Explore the codebase using read-only commands and do not edit files or run mutating commands until the plan is approved.

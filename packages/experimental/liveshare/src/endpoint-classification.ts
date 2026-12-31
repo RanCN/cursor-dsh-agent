@@ -130,6 +130,8 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'credentials/describeRecord': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/set': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/unset': 'owner-only', // owner credentials; secrets never reach a reader
+  'codex/snapshot': 'owner-only', // owner Codex account quota and usage; the served page never reads it
+  'codex/watch': 'owner-only', // owner Codex rate-limit stream; the served page never reads it
   'cursor/cancelLogin': 'owner-only', // owner Cursor sign-in; the served page never reads it
   'cursor/login': 'owner-only', // owner Cursor sign-in; the served page never reads it
   'cursor/logout': 'owner-only', // owner Cursor sign-in; the served page never reads it

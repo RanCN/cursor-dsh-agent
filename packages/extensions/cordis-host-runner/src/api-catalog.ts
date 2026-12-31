@@ -664,6 +664,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'codexAgentLoop',
+    summary: 'Concrete Codex driver service that registers its creation factory on `ctx.agents`.',
+    description: 'Concrete Codex driver service that registers its creation factory on `ctx.agents`.',
+    methods: [
+      {
+        signature: 'readonly config: ResolvedCodexConfig',
+        description: 'Resolved configuration owned by the Codex driver service.',
+        parameters: [],
+      },
+      {
+        signature: 'async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, \'cwd\'> = {}): Promise<Agent>',
+        description: 'Create an agent and session under one caller-supplied identity, owned by the accessing fiber. Delegates to `ctx.agents.create()`.',
+        parameters: [{ name: 'id', description: 'shared agent/session identity.' }, { name: 'options', description: 'concrete loop options.' }, { name: 'meta', description: 'optional fresh-session workspace metadata.' }],
+        returns: 'the published running agent.',
+      },
+    ],
+  },
+  {
     key: 'comagicAgentLoop',
     summary: 'Concrete Comagic driver service that registers its creation factory on `ctx.agents`.',
     description: 'Concrete Comagic driver service that registers its creation factory on `ctx.agents`.',
@@ -8223,6 +8241,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CliRunOptions {\n    readonly awaitsUser?: boolean;\n    readonly onLine?: (stream: \'stdout\' | \'stderr\', line: string) => void;\n}',
   },
   {
+    name: 'CodexPromptImageTargetConfig',
+    declaration: 'export interface CodexPromptImageTargetConfig {\n    maxDimension: number;\n    maxBytes: number;\n    targetBytes: number;\n}',
+  },
+  {
+    name: 'CodexRecoveryConfig',
+    declaration: 'export interface CodexRecoveryConfig {\n    maxTransientRetries: number;\n    maxCompactRecoveries: number;\n    retryBaseDelayMs: number;\n}',
+  },
+  {
     name: 'CollectedOutput',
     declaration: 'export interface CollectedOutput {\n    text: string;\n    truncated: boolean;\n    spillPath?: string;\n}',
   },
@@ -11741,6 +11767,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ResolvedAlwaysRetryPolicy',
     declaration: 'export interface ResolvedAlwaysRetryPolicy extends ResolvedRetryBackoff {\n    readonly mode: \'always\';\n}',
+  },
+  {
+    name: 'ResolvedCodexConfig',
+    declaration: 'export interface ResolvedCodexConfig extends Omit<Config, \'defaultReasoningEffort\' | \'serviceTier\' | \'defaultCwd\' | \'bindingFallbackPath\' | \'recovery\' | \'promptImageTarget\'> {\n    defaultReasoningEffort: string | undefined;\n    serviceTier: string | undefined;\n    defaultCwd: string | undefined;\n    bindingFallbackPath: string | undefined;\n    recovery: CodexRecoveryConfig;\n    promptImageTarget: CodexPromptImageTargetConfig;\n}',
   },
   {
     name: 'ResolvedComagicConfig',

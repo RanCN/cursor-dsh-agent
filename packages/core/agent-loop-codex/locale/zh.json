@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex 代理循环",
+    "description": "通过常驻本机 Codex app-server 进程驱动 DSH 会话，而不是本地模型 provider。"
+  }
+}

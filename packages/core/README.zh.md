@@ -36,6 +36,7 @@ kind: "package-group"
 | [`agent/`](agent/README.zh.md) | 供插件编程使用的 `Agent` 句柄，以及其实时注册表与事件 | `ctx.agents` |
 | [`agent-default-model/`](agent-default-model/README.zh.md) | 入口对全新 agent 应用的部署默认模型选择 | `ctx.agentDefaultModel` |
 | [`agent-loop/`](agent-loop/README.zh.md) | 默认 agent 驱动器：创建 agent 并运行轮次与步骤生命周期 | `ctx.agentLoop` |
+| [`agent-loop-codex/`](agent-loop-codex/README.zh.md) | Codex 优先的 agent 驱动器：通过常驻本机 `codex app-server` 进程运行同一套轮次与步骤生命周期，并提供虚拟 `codex-app-server` 模型目录 | `ctx.codexAgentLoop` |
 | [`agent-loop-comagic/`](agent-loop-comagic/README.zh.md) | Comagic 优先的 agent 驱动器：通过本机 `comagic` CLI 运行同一套轮次与步骤生命周期，并提供虚拟 `comagic-cli` 模型目录 | `ctx.comagicAgentLoop` |
 | [`agent-loop-cursor/`](agent-loop-cursor/README.zh.md) | Cursor 优先的 agent 驱动器：通过 `@cursor/sdk` 运行同一套轮次与步骤生命周期，并提供虚拟 `cursor-sdk` 模型目录 | `ctx.cursorAgentLoop` |
 

@@ -899,6 +899,22 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'The one concrete loop plugin; extension packages depend on dsh-agent events and services, not on this package.',
   },
   {
+    key: 'codexAgentLoop',
+    pkg: 'agent-loop-codex',
+    title: 'Codex app-server loop driver',
+    mode: 'bundle',
+    consumers: ['codex-base'],
+    note: 'Codex composition loop plugin; it registers the Agent factory and drives sessions through a long-lived Codex app-server.',
+  },
+  {
+    key: 'codexQuota',
+    pkg: 'agent-loop-codex',
+    title: 'Codex quota Remote',
+    mode: 'service',
+    consumers: ['client-ui-codex-quota'],
+    note: 'Owns Codex account, rate-limit, and usage snapshots plus live rate-limit stream notifications for the Web quota card.',
+  },
+  {
     key: 'comagicAgentLoop',
     pkg: 'agent-loop-comagic',
     title: 'Comagic CLI loop driver',
